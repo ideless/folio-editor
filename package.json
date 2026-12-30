@@ -1,5 +1,5 @@
 {
-  "name": "folio-markdown",
+  "name": "folio-editor",
   "version": "0.1.0",
   "description": "An embeddable WYSIWYG Markdown editor with Forma math editing",
   "type": "module",

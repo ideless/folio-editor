@@ -1,6 +1,6 @@
-# Folio Markdown
+# Folio Editor
 
-Folio is a browser-based WYSIWYG Markdown editor with a TypeScript API. It uses [Forma](../forma) for structural math editing and MathML display.
+Folio Editor is a browser-based WYSIWYG Markdown editor with a TypeScript API. It uses [Forma](../forma) for structural math editing and MathML display.
 
 ## Try the demo
 
@@ -34,14 +34,14 @@ npm run dev
 Run `npm pack` here. In the consuming project, install both the resulting archive and the matching Forma package. Forma is a peer dependency. The example below assumes all three project directories are siblings.
 
 ```sh
-npm install ../forma ../folio/folio-markdown-0.1.0.tgz
+npm install ../forma ../folio-editor/folio-editor-0.1.0.tgz
 ```
 
 Mount into an empty element such as `<div id="editor"></div>`. Import the stylesheet once. It imports Forma’s CSS and bundled math, script and text fonts.
 
 ```ts
-import { MarkdownEditor } from 'folio-markdown'
-import 'folio-markdown/style.css'
+import { MarkdownEditor } from 'folio-editor'
+import 'folio-editor/style.css'
 
 const editor = new MarkdownEditor(document.querySelector<HTMLElement>('#editor')!, {
   value: '# Notes\n\nA **square** has area $s^2$.',
