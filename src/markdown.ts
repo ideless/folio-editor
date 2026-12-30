@@ -49,7 +49,18 @@ export function formula(
   el.title = 'Edit formula'
   el.setAttribute('aria-label', 'Edit formula ' + value)
   try {
-    el.append(renderLatex(value, display, inlineFractions))
+    const math = renderLatex(value, display, inlineFractions)
+    // Forma edits matching \left…\right delimiters as ordinary brackets.
+    // Use the same spacing in the preview, including on scripted pairs.
+    for (const pair of math.querySelectorAll('.fm-inner[data-pair]')) {
+      const signs = pair.firstElementChild!.textContent + pair.lastElementChild!.textContent
+      if (!['()', '[]', '{}', '⟨⟩', '⌊⌋', '⌈⌉'].includes(signs)) continue
+      pair.classList.remove('fm-inner')
+      const base = pair.parentElement?.localName === 'mpadded' ? pair.parentElement : pair
+      const parent = base.parentElement
+      if (parent?.matches('msub, msup, msubsup')) parent.classList.remove('fm-inner')
+    }
+    el.append(math)
   } catch {
     el.textContent = value
     el.classList.add('fo-invalid')

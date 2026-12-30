@@ -115,7 +115,7 @@ test('empty formulas stay clickable and support undo', async ({ page }) => {
 })
 test('block symbols and labeled arrows stay in place on focus and blur', async ({ page }) => {
   await page.goto(demo)
-  const latex = String.raw`-\frac{1}{n}\log_{2}\mathcal{V}\left(G\right)=1-\frac{1}{n}\sum_{v}h\left(T_{v}\right)+o_{\mathbb{P}}\left(1\right)\xrightarrow{\mathbb{P}}\gamma\left(c\right).`
+  const latex = String.raw`-\frac{1}{n}\log_{2}\mathcal{V}\left(G\right)=1-\frac{1}{n}\sum_{v}h\left(T_{v}\right)+o_{\mathbb{P}}\left(1\right)\xrightarrow{\mathbb{P}}\gamma\left[c\right]^{2}.`
   await page.getByRole('button', { name: 'Markdown', exact: true }).click()
   await page.locator('.fo-source').fill('$$\n' + latex + '\n$$\n\nAfter')
   await page.getByRole('button', { name: 'Write' }).click()
