@@ -23,11 +23,9 @@
     "test:browser": "npm run demo:build && npm run check:build && playwright test tests/editor.spec.js",
     "check:build": "npm run build && vite build tests --config vite.config.js --outDir ../check-dist --emptyOutDir"
   },
-  "peerDependencies": {
-    "forma-input": "^0.2.4"
-  },
   "dependencies": {
     "@fontsource-variable/source-serif-4": "5.3.2",
+    "forma-input": "git+https://github.com/ideless/forma-input.git#862ae3d1f01f698b6a8bcf56fd34312f7bf29451",
     "lucide": "1.66.0",
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-gfm-strikethrough": "2.0.0",
@@ -42,7 +40,6 @@
   "devDependencies": {
     "@playwright/test": "1.64.1",
     "@types/mdast": "4.0.4",
-    "forma-input": "git+https://github.com/ideless/forma-input.git",
     "jsdom": "27.4.0",
     "micromark-util-types": "2.0.3",
     "prettier": "3.9.5",
