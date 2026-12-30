@@ -111,6 +111,16 @@ Block buttons and backslash commands toggle the current line. With a selection, 
 
 Mod is Control or Command. Some systems reserve Command+M for minimizing a window. Use Control+M or the menu there. Complete paired Markdown delimiters to format text while typing. Use Alt+Enter to exit a code block. Press Backspace or Delete in an empty list item, quote, heading or code block to turn it into an empty paragraph in place.
 
+## Editing around formulas, code blocks and tables
+
+Display formulas, code blocks and tables each have a full-height caret on either side. Click an edge or use Left and Right Arrow to reach it from nearby text or from inside the block. Two adjacent blocks share one caret position between them.
+
+- Press an arrow toward the block to edit it, or away from it to return to the surrounding text. Home and End move across a whole block. Hold Shift while moving toward the block to select it as a unit.
+- Enter inserts a fresh paragraph at the caret, even when a paragraph already follows. At the end of a list item, Enter starts the next item and Shift+Enter adds a paragraph in the same item.
+- Typing or pasting inline text continues in the adjacent paragraph. If there is none, the editor creates one.
+- Backspace at the right edge or Delete at the left edge replaces the block with an empty paragraph. Deleting away from a block removes a neighboring empty line or moves the caret into the neighboring text.
+- At the start of the following paragraph, Backspace removes an empty paragraph and returns to the block edge. If the paragraph has content, Backspace removes the block and keeps the paragraph. Delete works the same way at the end of the preceding paragraph.
+
 ## Editing lists
 
 Type `$$` or choose `\math-container` inside a list item to insert a display formula. Press Enter in the formula to continue writing in the same item. A formula can also be the first block in an item. Changing between bullets and numbers keeps the item's paragraphs, formulas, tables and nested lists together.
@@ -130,8 +140,9 @@ In Markdown, indent continuation lines to align with the first character after t
 
 Type `\table` and press Enter to insert three columns with a header and two body rows. You can also paste a GitHub Flavored Markdown table. Cells support inline formatting, links and inline math. Set column alignment in the Markdown separator row with `:---`, `:---:` or `---:`.
 
-- Tab and Shift+Tab move between cells. Enter moves down and Shift+Enter moves up. Moving forward past the last row adds a row.
-- Escape or Alt+Enter moves to the text after the table.
+- Left and Right move through text, then cross into the previous or next cell in reading order.
+- Tab and Shift+Tab move between cells. Enter moves down and Shift+Enter moves up. Only Tab from the last cell or Enter from the last row adds a row during navigation.
+- Escape or Alt+Enter places the caret after the table from any cell.
 - Type `\` in a cell to see table actions first, or choose `\table` to show only those actions. Use the arrow keys and Enter to choose a command.
 
 | Command | Action |

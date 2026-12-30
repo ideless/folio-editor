@@ -27,6 +27,7 @@ export function after(node: Node) {
 }
 
 export function insertInline(range: Range, node: Node) {
+  prepareInlineInsertion(range)
   range.deleteContents()
   range.insertNode(node)
   after(node)
@@ -85,17 +86,185 @@ function wrapItemText(item: HTMLElement) {
   if (hasContent(p)) item.append(p)
 }
 
-export function besideBlock(node: HTMLElement, left = false) {
-  const sibling = left ? node.previousElementSibling : node.nextElementSibling
-  if (sibling && !sibling.matches('hr,.fo-math,table,[data-fo-block],ul,ol')) return sibling
+export const caretBlocks = ':is(div.fo-math,pre,table):not([data-fo-block])'
+const paragraphSelector = 'p,div:not(.fo-math,[data-fo-block])'
+export const textBlocks = paragraphSelector + ',h1,h2,h3,h4,h5,h6'
+
+function atom(node: Node | null | undefined) {
+  if (node instanceof HTMLElement && node.matches(caretBlocks)) return node
+}
+
+// A boundary is a real DOM position in the parent, never a placeholder
+// paragraph. Consecutive atoms share one position between them.
+export function blockBoundary(range: Range) {
+  if (!range.collapsed) return
+  const { childNodes } = range.startContainer
+  const left = atom(childNodes[range.startOffset - 1])
+  const right = atom(childNodes[range.startOffset])
+  if (left || right) return { left, right }
+}
+
+export function selectedBlock(range: Range) {
+  if (range.startContainer === range.endContainer && range.endOffset === range.startOffset + 1)
+    return atom(range.startContainer.childNodes[range.startOffset])
+}
+
+export function blockEdge(block: Element, side: 'before' | 'after') {
+  const caret = document.createRange()
+  if (side === 'before') caret.setStartBefore(block)
+  else caret.setStartAfter(block)
+  return caret
+}
+
+// The margin can belong to the list, editor or its host. Only accept
+// hits close to a block's edge, leaving unrelated controls alone.
+export function blockAtEdge(root: HTMLElement, event: MouseEvent) {
+  const target = event.target as Element
+  const inside = root.contains(target)
+  if (!inside && !target.contains(root)) return
+  if (!inside) {
+    const { left, right } = root.getBoundingClientRect()
+    if (Math.min(Math.abs(event.clientX - left), Math.abs(event.clientX - right)) > 12) return
+  }
+  const hit = inside && target.closest<HTMLElement>(caretBlocks)
+  if (hit && !root.contains(hit)) return
+  if (!hit && inside && target !== root && !target.matches('li,ol,ul,blockquote')) return
+  const blocks = hit ? [hit] : root.querySelectorAll<HTMLElement>(caretBlocks)
+  for (const block of blocks) {
+    if (block.closest('[data-fo-block]')) continue
+    const rect = block.getBoundingClientRect()
+    if (event.clientY < rect.top || event.clientY >= rect.bottom) continue
+    if (event.clientX >= rect.left - 12 && event.clientX <= rect.left + 3)
+      return { block, side: 'before' as const }
+    if (event.clientX >= rect.right - 3 && event.clientX <= rect.right + 12)
+      return { block, side: 'after' as const }
+  }
+}
+
+export function atTextEdge(range: Range, block: HTMLElement, left: boolean) {
+  if (!range.collapsed) return false
+  const rest = range.cloneRange()
+  if (left) rest.setStart(block, 0)
+  else rest.setEnd(block, block.childNodes.length)
+  return !hasContent(rest.cloneContents())
+}
+
+export function textEdge(target: Element, end: boolean) {
+  const caret = document.createRange()
+  caret.selectNodeContents(target)
+  if (end && target.lastChild instanceof Element && target.lastChild.matches('br'))
+    caret.setEndBefore(target.lastChild)
+  caret.collapse(!end)
+  return caret
+}
+
+// Submit and Tab can move directly into prose. A neighboring atom
+// needs no gap paragraph, even when the document ends with it.
+export function besideBlock(node: Element, left = false) {
+  const neighbor = left ? node.previousElementSibling : node.nextElementSibling
+  if (neighbor?.matches(textBlocks)) return textEdge(neighbor, left)
+  if (node.matches(caretBlocks)) return blockEdge(node, left ? 'before' : 'after')
+  if (node.matches('hr,[data-fo-block]')) {
+    const p = emptyParagraph()
+    node.after(p)
+    return textEdge(p, false)
+  }
+  return textEdge(node, true)
+}
+
+function insertParagraphAt(range: Range) {
   const p = emptyParagraph()
-  if (left) node.before(p)
-  else node.after(p)
+  range.insertNode(p)
+  range.setStart(p, 0)
+  range.collapse(true)
+  setRange(range)
   return p
 }
 
-export function insertBlock(root: HTMLElement, range: Range, node: HTMLElement, topLevel = false) {
+// Enter always inserts a new line. At the end of a list item, plain
+// Enter starts the next item and Shift+Enter stays in the current one.
+export function insertBoundaryParagraph(range: Range, splitItem: boolean) {
+  const boundary = blockBoundary(range)
+  const selected = selectedBlock(range)
+  if (!boundary && !selected) return false
+  const parent = range.startContainer
+  if (
+    splitItem &&
+    boundary?.left &&
+    !boundary.left.nextSibling &&
+    parent instanceof HTMLElement &&
+    parent.matches('li')
+  ) {
+    const item = document.createElement('li')
+    item.append(document.createElement('br'))
+    parent.after(item)
+    select(item, 'start')
+  } else {
+    if (selected) range.deleteContents()
+    insertParagraphAt(range)
+  }
+  return true
+}
+
+// Typing and inline paste can continue in adjacent prose, but must
+// never insert text into a neighboring code block, table or formula.
+export function prepareInlineInsertion(range: Range) {
+  if (selectedBlock(range)) {
+    range.deleteContents()
+    insertParagraphAt(range)
+    return
+  }
+  const boundary = blockBoundary(range)
+  if (!boundary) return
+  const { left, right } = boundary
+  const neighbor = left ? left.nextSibling : right?.previousSibling
+  if (neighbor instanceof HTMLElement && neighbor.matches(paragraphSelector)) {
+    const target = textEdge(neighbor, !left)
+    range.setStart(target.startContainer, target.startOffset)
+    range.collapse(true)
+    setRange(range)
+  } else {
+    const p = insertParagraphAt(range)
+    p.dataset.foContinuation = left ? 'after' : 'before'
+  }
+}
+
+export function isEmptyParagraph(p: HTMLElement) {
+  return !hasContent(p) && p.querySelectorAll('br').length <= 1
+}
+
+export function paragraphBesideBlock(root: HTMLElement, range: Range, backward: boolean) {
+  if (!range.collapsed) return
+  const paragraph = closest(range.startContainer, textBlocks)
+  if (!paragraph || paragraph === root || paragraph.closest('.fo-math,[data-fo-block]')) return
+  const block = atom(backward ? paragraph.previousSibling : paragraph.nextSibling)
+  if (!block) return
+  const empty = isEmptyParagraph(paragraph)
+  if (!empty && arrowTarget(root, range, backward ? -1 : 1) !== block) return
+  return { block, paragraph, empty }
+}
+
+// Only retract a paragraph created implicitly by typing. An explicit
+// Enter is its own edit, so erasing its last character keeps the line.
+export function removeEmptyContinuation(range: Range) {
+  if (!range.collapsed) return
+  const p = closest(range.startContainer, 'p[data-fo-continuation]')
+  if (!p || !isEmptyParagraph(p)) return
+  const left = p.dataset.foContinuation === 'after'
+  if (!atom(left ? p.previousSibling : p.nextSibling)) return
+  range.setStartBefore(p)
+  p.remove()
+  return true
+}
+
+export function insertBlock(
+  root: HTMLElement,
+  range: Range,
+  node: HTMLElement | DocumentFragment,
+  topLevel = false,
+) {
   const parent = topLevel ? root : (listItem(root, range) ?? root)
+  const last = node instanceof DocumentFragment ? node.lastChild! : node
   range.deleteContents()
   const block = topLevelBlock(parent, range.startContainer)
   if (block === parent) {
@@ -106,11 +275,12 @@ export function insertBlock(root: HTMLElement, range: Range, node: HTMLElement, 
     tail.setEndAfter(block)
     const rest = tail.extractContents()
     parent.insertBefore(node, block.nextSibling)
-    if (hasContent(rest)) node.after(rest)
+    if (hasContent(rest)) last.after(rest)
     if (!hasContent(block)) block.parentNode?.removeChild(block)
   }
   if (parent !== root) wrapItemText(parent)
-  select(besideBlock(node), 'start')
+  if (last instanceof Element) setRange(besideBlock(last))
+  else after(last)
 }
 
 export function hasContent(node: Node) {
@@ -246,9 +416,9 @@ export function completeMarkup(
   else insertInline(range, replacement)
 }
 
-// A caret next to math can sit inside a text node, an enclosing mark
-// or the paragraph itself. Skip empty text runs created by Range.insertNode.
-export function adjacentMath(root: HTMLElement, range: Range, direction: -1 | 1) {
+// A caret can sit inside a text node, an enclosing mark or the paragraph
+// itself. Stop at an atom before descending into its contents.
+export function arrowTarget(root: HTMLElement, range: Range, direction: -1 | 1) {
   const left = direction < 0
   let node = range.startContainer
   let offset = range.startOffset
@@ -258,8 +428,20 @@ export function adjacentMath(root: HTMLElement, range: Range, direction: -1 | 1)
     } else {
       const next: Node | undefined = node.childNodes[offset - (left ? 1 : 0)]
       if (next) {
-        if (next instanceof HTMLElement && next.hasAttribute('data-fo-block')) return
-        if (next instanceof HTMLElement && next.matches('.fo-math')) return next
+        if (next instanceof HTMLElement) {
+          if (next.hasAttribute('data-fo-block')) return
+          if (next.matches('.fo-math') || next.matches(caretBlocks)) return next
+          // A single placeholder break isn't another position on the line.
+          if (
+            !left &&
+            next.matches('br') &&
+            node.childNodes.length === 1 &&
+            node === range.startContainer
+          ) {
+            offset++
+            continue
+          }
+        }
         if (next.nodeType === Node.TEXT_NODE && next.textContent) return
         if (next instanceof Element && !next.hasChildNodes()) return
         node = next

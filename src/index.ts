@@ -1,5 +1,5 @@
 import { toggleBlock, emptyFormattedLine, clearFormattedLine } from './blocks.js'
-import { tableCell, editTable, navigateTable, crossesTable } from './tables.js'
+import { tableCell, editTable, enterTable, navigateTable, crossesTable } from './tables.js'
 import { MathSession, type MathExit } from './math.js'
 import { ChevronDown, PenLine, FileCode2 } from 'lucide'
 import {
@@ -24,10 +24,23 @@ import {
   insertInline,
   insertBlock,
   besideBlock,
+  caretBlocks,
+  atTextEdge,
+  textEdge,
+  textBlocks,
+  blockAtEdge,
+  blockEdge,
+  blockBoundary,
+  selectedBlock,
+  isEmptyParagraph,
+  paragraphBesideBlock,
+  insertBoundaryParagraph,
+  prepareInlineInsertion,
+  removeEmptyContinuation,
   insertDraft,
   toggleCode,
   completeMarkup,
-  adjacentMath,
+  arrowTarget,
   adjacentBlock,
   intersectsBlock,
   History,
@@ -243,6 +256,7 @@ export class MarkdownEditor {
       return this.saved.cloneRange()
     const range = document.createRange()
     let last: Node = this.content.lastChild ?? this.content
+    if (last instanceof Element && last.matches(caretBlocks)) return besideBlock(last)
     if (last instanceof Element && last.matches('ul,ol') && last.lastElementChild)
       last = last.lastElementChild
     range.selectNodeContents(last)
@@ -273,6 +287,11 @@ export class MarkdownEditor {
     const active = this.content.contains(window.getSelection()?.anchorNode ?? null)
     const range = active ? this.range() : undefined
     if (range) this.saved = range
+    const boundary = range && blockBoundary(range)
+    const block = boundary?.left ?? boundary?.right
+    const previous = this.content.querySelector('[data-fo-caret]')
+    if (previous !== block) previous?.removeAttribute('data-fo-caret')
+    if (block) block.dataset.foCaret = boundary?.left ? 'after' : 'before'
     const node = range?.startContainer ?? this.content
     const heading = closest(node, 'h1,h2,h3,h4,h5,h6')
     const cell = this.mode === 'write' ? tableCell(node) : null
@@ -484,12 +503,13 @@ export class MarkdownEditor {
     session.destroy()
     const remove = direction === 'remove'
     let caret = document.createRange()
-    const left = direction === -1
+    const left = direction === -1 || direction === 'before'
     if (remove && rollback) {
       caret = rollback()
     } else if (remove) {
       caret.setStartBefore(node)
       node.remove()
+      removeEmptyContinuation(caret)
       const parent = caret.startContainer
       if (parent === this.content && !parent.hasChildNodes()) this.content.append(emptyParagraph())
       if (
@@ -503,13 +523,8 @@ export class MarkdownEditor {
       const replacement = formula(value, display, this.options.inlineFractions)
       node.replaceWith(replacement)
       if (display && scrollLeft) replacement.scrollLeft = scrollLeft
-      if (display && direction) {
-        const target = besideBlock(replacement, left)
-        caret.selectNodeContents(target)
-        if (left && target.lastChild instanceof Element && target.lastChild.matches('br'))
-          caret.setEndBefore(target.lastChild)
-        caret.collapse(!left)
-      } else if (left) caret.setStartBefore(replacement)
+      if (display && typeof direction === 'number') caret = besideBlock(replacement, left)
+      else if (left) caret.setStartBefore(replacement)
       else caret.setStartAfter(replacement)
     }
     caret.collapse(true)
@@ -561,6 +576,15 @@ export class MarkdownEditor {
         if (!linkPopup.root.hidden && !linkPopup.root.contains(e.target as Node)) linkPopup.close()
         if (!menu.root.contains(e.target as Node) && !this.opener?.contains(e.target as Node))
           menu.close()
+        if (content.hidden || e.button !== 0 || e.shiftKey) return
+        const edge = blockAtEdge(content, e)
+        if (!edge) return
+        e.preventDefault()
+        if (edge.block === this.math?.node) this.math?.exit(edge.side)
+        else {
+          content.focus({ preventScroll: true })
+          setRange(blockEdge(edge.block, edge.side))
+        }
       },
       { signal },
     )
@@ -604,7 +628,8 @@ export class MarkdownEditor {
       this.change()
     }
     content.onpointerdown = (e) => {
-      if (e.button !== 0 || closest(e.target as Node, '[data-fo-block]')) return
+      if (e.defaultPrevented || e.button !== 0 || closest(e.target as Node, '[data-fo-block]'))
+        return
       const node = closest(e.target as Node, '.fo-math')
       if (!node || node === this.math?.node) return
       e.preventDefault()
@@ -614,6 +639,7 @@ export class MarkdownEditor {
     }
     content.onclick = (e) => {
       if (closest(e.target as Node, '[data-fo-block]')) return
+      if (e.detail && !e.shiftKey && blockAtEdge(content, e)) return
       const math = closest(e.target as Node, '.fo-math')
       if (math) {
         e.preventDefault()
@@ -638,7 +664,7 @@ export class MarkdownEditor {
         e.cancelable &&
         !e.isComposing &&
         (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward') &&
-        this.exitEmptyBlock()
+        this.clearBlock(e.inputType === 'deleteContentBackward')
       ) {
         e.preventDefault()
         return
@@ -662,7 +688,18 @@ export class MarkdownEditor {
         e.preventDefault()
         return
       }
-      this.history.record(this.range(), e.inputType === 'insertText' || e.isComposing)
+      const range = this.range()
+      this.history.record(range, e.inputType === 'insertText' || e.isComposing)
+      if (e.inputType === 'insertText' || e.inputType === 'insertCompositionText')
+        prepareInlineInsertion(range)
+      else if (
+        e.cancelable &&
+        (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') &&
+        insertBoundaryParagraph(range, e.inputType === 'insertParagraph')
+      ) {
+        e.preventDefault()
+        this.change()
+      }
     }
     content.oninput = (e) => {
       if (this.running || closest(e.target as Node, '[data-fo-block]')) return
@@ -682,6 +719,10 @@ export class MarkdownEditor {
       }
       const input = e as InputEvent
       if (!input.isComposing) {
+        if (input.inputType?.startsWith('delete')) {
+          const range = this.range()
+          if (removeEmptyContinuation(range)) setRange(range)
+        }
         if (input.inputType === 'insertText' && !this.completeBlock())
           completeMarkup(
             content,
@@ -705,12 +746,7 @@ export class MarkdownEditor {
       if (start) r.setStartBefore(start)
       if (end) r.setEndAfter(end)
       const fragment = r.cloneContents()
-      if (
-        !fragment.querySelector(
-          e.type === 'cut' ? 'table,[data-fo-block]' : 'table,.fo-math,[data-fo-block]',
-        )
-      )
-        return
+      if (!fragment.querySelector('table,pre,.fo-math,[data-fo-block]')) return
       e.preventDefault()
       // A range spanning sibling items clones the li elements without their
       // list. Keep the container so nested blocks retain their indentation.
@@ -727,6 +763,10 @@ export class MarkdownEditor {
       e.clipboardData.setData('text/plain', serialize(fragment))
       if (e.type === 'cut')
         this.edit(() => {
+          if (selectedBlock(r)) {
+            insertBoundaryParagraph(r, false)
+            return
+          }
           r.deleteContents()
           if (!content.hasChildNodes()) content.append(emptyParagraph())
           setRange(r)
@@ -762,6 +802,7 @@ export class MarkdownEditor {
         ) {
           const p = fragment.firstElementChild
           const last = p.lastChild
+          prepareInlineInsertion(range)
           range.deleteContents()
           const inline = document.createDocumentFragment()
           inline.append(...p.childNodes)
@@ -773,17 +814,15 @@ export class MarkdownEditor {
             return
           }
           const last = fragment.lastElementChild
-          const marker = element('div')
-          // Extension markers are only supported at the document level.
-          insertBlock(content, range, marker, !!fragment.querySelector('[data-fo-block]'))
           // insertBlock already supplies a caret position after the paste.
           if (
             last?.matches('p:has(> br:only-child)') &&
-            last.previousElementSibling?.matches('[data-fo-block],table,div.fo-math,hr')
+            last.previousElementSibling?.matches('[data-fo-block],hr')
           )
             last.remove()
-          marker.replaceWith(fragment)
-          if (last?.parentNode && !last.matches('.fo-math,hr')) select(last, 'end')
+          // Extension markers are only supported at the document level.
+          insertBlock(content, range, fragment, !!fragment.querySelector('[data-fo-block]'))
+          if (last?.parentNode && !last.matches('.fo-math,table,hr')) select(last, 'end')
         }
       })
     }
@@ -815,9 +854,48 @@ export class MarkdownEditor {
     return true
   }
 
-  private exitEmptyBlock() {
+  private clearBlock(backward: boolean) {
     if (this.math) return false
-    const line = emptyFormattedLine(this.content, this.range())
+    const range = this.range()
+    const boundary = blockBoundary(range)
+    const block = selectedBlock(range) ?? (backward ? boundary?.left : boundary?.right)
+    if (block) {
+      this.edit((r) => {
+        r.selectNode(block)
+        insertBoundaryParagraph(r, false)
+      })
+      return true
+    }
+    // Deleting away from an atom cannot join the two lines. Only an
+    // empty neighbor can be removed without changing either block.
+    if (boundary) {
+      const neighbor = backward ? boundary.right?.previousSibling : boundary.left?.nextSibling
+      if (neighbor instanceof HTMLElement && neighbor.hasAttribute('data-fo-block')) return false
+      if (neighbor instanceof HTMLElement && neighbor.matches(textBlocks)) {
+        if (isEmptyParagraph(neighbor)) this.edit(() => neighbor.remove())
+        else setRange(textEdge(neighbor, backward))
+      }
+      return true
+    }
+    // Native deletion across the ends of a pre merges code and prose.
+    // Preserve the existing empty-code shortcut below.
+    const code = closest(range.startContainer, 'pre')
+    if (code && hasContent(code) && atTextEdge(range, code, backward)) {
+      setRange(blockEdge(code, backward ? 'before' : 'after'))
+      return true
+    }
+    const continuation = paragraphBesideBlock(this.content, range, backward)
+    if (continuation) {
+      const { block, paragraph, empty } = continuation
+      this.edit(() => {
+        if (empty) {
+          paragraph.remove()
+          setRange(blockEdge(block, backward ? 'after' : 'before'))
+        } else block.remove()
+      })
+      return true
+    }
+    const line = emptyFormattedLine(this.content, range)
     if (!line) return false
     this.menu.close()
     this.edit(() => clearFormattedLine(line))
@@ -843,12 +921,66 @@ export class MarkdownEditor {
     return true
   }
 
+  private moveAcrossBlock(e: KeyboardEvent, range: Range) {
+    const left = e.key === 'ArrowLeft' || e.key === 'Home'
+    const jump = e.key === 'Home' || e.key === 'End'
+    const side = left ? 'before' : 'after'
+    const selected = selectedBlock(range)
+    if (selected && !e.shiftKey) {
+      e.preventDefault()
+      setRange(blockEdge(selected, side))
+      return
+    }
+    if (!range.collapsed) return
+
+    const boundary = blockBoundary(range)
+    if (boundary) {
+      const inward = left ? boundary.left : boundary.right
+      if (inward) {
+        e.preventDefault()
+        if (jump || e.shiftKey) {
+          const target = blockEdge(inward, side)
+          if (e.shiftKey) window.getSelection()!.extend(target.startContainer, target.startOffset)
+          else setRange(target)
+        } else if (inward instanceof window.HTMLTableElement) enterTable(inward, left)
+        else if (inward.matches('pre')) setRange(textEdge(inward, left))
+        else {
+          this.openFormula(true, inward)
+          if (!left) this.math?.startAtLeft()
+        }
+      } else if (jump) e.preventDefault()
+      else if (!e.shiftKey) {
+        const neighbor = left ? boundary.right?.previousSibling : boundary.left?.nextSibling
+        if (neighbor instanceof HTMLElement && neighbor.matches(textBlocks)) {
+          e.preventDefault()
+          setRange(textEdge(neighbor, left))
+        } else if (!neighbor && range.startContainer === this.content) e.preventDefault()
+      }
+      return
+    }
+    if (jump || e.shiftKey) return
+    const code = closest(range.startContainer, 'pre')
+    if (code && atTextEdge(range, code, left)) {
+      e.preventDefault()
+      setRange(blockEdge(code, side))
+      return
+    }
+    const adjacent = arrowTarget(this.content, range, left ? -1 : 1)
+    if (!adjacent) return
+    e.preventDefault()
+    if (adjacent.matches(caretBlocks)) setRange(blockEdge(adjacent, left ? 'after' : 'before'))
+    else {
+      this.openFormula(false, adjacent)
+      if (!left) this.math?.startAtLeft()
+    }
+  }
+
   private key(e: KeyboardEvent) {
     if (e.isComposing || e.defaultPrevented) return
     if (closest(e.target as Node, '[data-fo-block]')) return
     if (
       (e.key === 'Backspace' || e.key === 'Delete') &&
-      (this.exitEmptyBlock() ||
+      (this.clearBlock(e.key === 'Backspace') ||
         (this.options.blocks?.length &&
           this.guardBlocks(
             e.key === 'Backspace' ? 'deleteContentBackward' : 'deleteContentForward',
@@ -880,20 +1012,19 @@ export class MarkdownEditor {
     const range = this.range()
     const cell = tableCell(range.startContainer)
     if (cell && !this.math) {
-      navigateTable(cell, e, (action) => this.edit(action))
+      navigateTable(cell, range, e, (action) => this.edit(action))
       if (e.defaultPrevented) return
     }
-    if (!range.collapsed) return
-    if (!e.shiftKey && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      const dir = e.key === 'ArrowLeft' ? -1 : 1
-      const adjacent = adjacentMath(this.content, range, dir)
-      if (adjacent) {
-        e.preventDefault()
-        this.openFormula(adjacent.matches('div'), adjacent)
-        if (dir === 1) this.math?.startAtLeft()
-        return
-      }
+    if (e.key === 'Enter' && (blockBoundary(range) || selectedBlock(range))) {
+      e.preventDefault()
+      this.edit((r) => insertBoundaryParagraph(r, !e.shiftKey))
+      return
     }
+    if (!e.altKey && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+      this.moveAcrossBlock(e, range)
+      return
+    }
+    if (!range.collapsed) return
     if (cell) return
     const node = range.startContainer
     const block = closest(node, blockSelector)

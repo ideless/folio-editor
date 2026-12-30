@@ -313,7 +313,7 @@ export function parse(
     fragment.append(entry ? renderBlock(entry) : render(node))
   }
   if (custom) ensureBlockGaps(fragment)
-  if (!fragment.lastChild || fragment.lastElementChild?.matches('hr,div.fo-math,table'))
+  if (!fragment.lastChild || fragment.lastElementChild?.matches('hr'))
     fragment.append(emptyParagraph())
   return fragment
 }

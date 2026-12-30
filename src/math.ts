@@ -2,7 +2,7 @@ import { FormulaInput } from 'forma-input'
 import type { MarkdownOptions } from './markdown.js'
 import { element, positionCommandMenu } from './ui.js'
 
-export type MathExit = -1 | 1 | 'remove'
+export type MathExit = -1 | 1 | 'before' | 'after' | 'remove'
 interface Callbacks {
   change: (value: string) => void
   exit: (direction?: MathExit) => void
@@ -41,7 +41,9 @@ export class MathSession {
         this.error.hidden = true
         if (!this.syncing) callbacks.change(latex)
       },
-      onExit: (direction) => this.deferExit(direction),
+      // Arrow exits stop at the outside edge. Submit and Tab can continue into prose.
+      onExit: (direction) =>
+        this.deferExit(display ? (direction === 1 ? 'after' : 'before') : direction),
       onError: (e) => this.warn(e.message),
     })
     const { signal } = this.events

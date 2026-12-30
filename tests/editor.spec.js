@@ -397,6 +397,8 @@ test('type, revisit and continue after a display formula in a numbered item', as
   await expect(item.locator(':scope > p')).toHaveText(['before', 'after'])
   await page.keyboard.press('Home')
   await page.keyboard.press('ArrowLeft')
+  await expectBlockCaret(item.locator('div.fo-math'))
+  await page.keyboard.press('ArrowLeft')
   await expect(item.locator('.fm-keyboard')).toBeFocused()
   await page.keyboard.press('Control+a')
   await page.keyboard.type('y')
@@ -409,6 +411,432 @@ test('type, revisit and continue after a display formula in a numbered item', as
   await expect(page.locator('.fo-source')).toHaveValue(
     '8. before\n   $$\n   x\n   $$\n   after\n9. next',
   )
+})
+
+async function expectBlockCaret(block, side = 'after') {
+  await expect(block).toHaveAttribute('data-fo-caret', side)
+  await expect(block).toHaveCSS('box-shadow', /1px 0px 0px 0px/)
+  await expect(block).toHaveCSS('caret-color', 'rgba(0, 0, 0, 0)')
+  expect(
+    await block.evaluate((el, side) => {
+      const selection = getSelection()
+      return (
+        selection.isCollapsed &&
+        selection.anchorNode === el.parentNode &&
+        selection.anchorNode.childNodes[selection.anchorOffset - (side === 'after' ? 1 : 0)] === el
+      )
+    }, side),
+  ).toBe(true)
+}
+
+test('Right Arrow exits only at the end of a code block and Left Arrow returns', async ({
+  page,
+}) => {
+  const content = await writeDocument(page, 'Before\n\n```js\none\ntwo\n```\n\nAfter')
+  const code = content.locator('pre')
+  await code.click({ position: { x: 20, y: 20 } })
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type('X')
+  await expect(code).toHaveText('oXne\ntwo')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await page.keyboard.press('ArrowRight')
+  await expectBlockCaret(code)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.type('!')
+  await expect(code).toHaveText('oXne\ntwo!')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Backspace')
+  await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+  await page.keyboard.press('Control+z')
+  await expectBlockCaret(code)
+  await expect(code).toHaveAttribute('data-lang', 'js')
+})
+
+for (const [selector, source] of [
+  ['div.fo-math', '$$\\frac{x}{y}$$'],
+  ['pre', '```\nfirst\nsecond\n```'],
+  ['table', '| A | B |\n| - | - |\n| 1 | 2 |'],
+]) {
+  test(`Enter at the end of ${selector} inserts before the following paragraph`, async ({
+    page,
+  }) => {
+    const content = await writeDocument(page, 'Before\n\n' + source + '\n\n**After**')
+    const block = content.locator(selector)
+    await content.locator('strong').click()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(block)
+    await page.keyboard.press('Enter')
+    await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+    await page.keyboard.type('Middle')
+    await expect(content.locator('p')).toHaveText(['Before', 'Middle', 'After'])
+    await expect(content.locator('strong')).toHaveText('After')
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await expectBlockCaret(block)
+    await expect(content.locator('p')).toHaveText(['Before', 'After'])
+  })
+
+  test(`the left edge of ${selector} supports entry, exit and whole-block selection`, async ({
+    page,
+  }) => {
+    const content = await writeDocument(page, 'Before\n\n' + source + '\n\nAfter')
+    const block = content.locator(selector)
+    await content.locator('p').first().click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowRight')
+    await expectBlockCaret(block, 'before')
+    await page.keyboard.press('Backspace')
+    await expect(content.locator('p')).toHaveText(['Before', 'After'])
+    await page.keyboard.press('ArrowRight')
+    await expectBlockCaret(block, 'before')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(block, 'before')
+    await page.keyboard.press('Enter')
+    await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+    await page.keyboard.press('Delete')
+    await expectBlockCaret(block, 'before')
+    await page.keyboard.press('Shift+ArrowRight')
+    expect(
+      await block.evaluate((el) => {
+        const range = getSelection().getRangeAt(0)
+        return (
+          range.startContainer === el.parentNode &&
+          range.endContainer === el.parentNode &&
+          range.endOffset === range.startOffset + 1 &&
+          el.parentNode.childNodes[range.startOffset] === el
+        )
+      }),
+    ).toBe(true)
+    await page.keyboard.type('Replacement')
+    await expect(block).toHaveCount(0)
+    await expect(content.locator('p')).toHaveText(['Before', 'Replacement', 'After'])
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(block, 'before')
+    await page.keyboard.press('Delete')
+    await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+    await expect(block).toHaveCount(0)
+  })
+
+  test(`Backspace removes an empty paragraph after ${selector} and returns to its edge`, async ({
+    page,
+  }) => {
+    const content = await writeDocument(page, 'Before\n\n' + source)
+    const block = content.locator(selector)
+    await expectBlockCaret(block)
+    await page.keyboard.press('Enter')
+    await expect(content.locator('p')).toHaveText(['Before', ''])
+    await page.keyboard.press('Backspace')
+    await expectBlockCaret(block)
+    await expect(content.locator('p')).toHaveText(['Before'])
+    await page.keyboard.press('Control+z')
+    await expect(content.locator('p')).toHaveText(['Before', ''])
+    await expect(block).toHaveCount(1)
+  })
+
+  test(`Backspace at the start of a populated paragraph deletes only ${selector}`, async ({
+    page,
+  }) => {
+    const content = await writeDocument(page, 'Before\n\n' + source + '\n\n**After**')
+    const block = content.locator(selector)
+    await content.locator('strong').click()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Backspace')
+    await expect(block).toHaveCount(0)
+    await expect(content.locator('p')).toHaveText(['Before', 'After'])
+    await expect(content.locator('strong')).toHaveText('After')
+    await page.keyboard.type('X')
+    await expect(content.locator('p').last()).toHaveText('XAfter')
+  })
+
+  test(`Left Arrow from the next paragraph stops at the right edge of ${selector}`, async ({
+    page,
+  }) => {
+    const content = await writeDocument(page, 'Before\n\n' + source + '\n\n**After**')
+    const block = content.locator(selector)
+    await content.locator('strong').click()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(block)
+    await page.keyboard.press('Delete')
+    await expect(content.locator('p')).toHaveText(['Before', 'After'])
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(block)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(block)
+    await page.keyboard.press('Backspace')
+    await expect(block).toHaveCount(0)
+    await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+  })
+
+  test(`clicking beside ${selector} shows a blinking caret and Backspace replaces the block`, async ({
+    page,
+  }) => {
+    const content = await writeDocument(page, 'Before\n\n' + source + '\n\nAfter')
+    const block = content.locator(selector)
+    const box = await block.boundingBox()
+    await page.mouse.click(box.x + box.width + 4, box.y + box.height / 2)
+    await expectBlockCaret(block)
+    const blink = await block.evaluate((el) => {
+      const animation = el.getAnimations().find((a) => a.animationName === 'fo-caret-blink')
+      animation.pause()
+      const { duration, iterations } = animation.effect.getTiming()
+      const shadows = [0, 0.6, 1.1].map((t) => {
+        animation.currentTime = t * duration
+        return getComputedStyle(el).boxShadow
+      })
+      return { duration, repeats: iterations === Infinity, shadows }
+    })
+    expect(blink.duration).toBeCloseTo(1060)
+    expect(blink.repeats).toBe(true)
+    expect(blink.shadows[0]).toMatch(/1px 0px 0px 0px/)
+    // Chromium represents an animated 'none' as a transparent shadow.
+    expect(blink.shadows[1]).toMatch(/^(none|rgba\(0, 0, 0, 0\) 0px 0px 0px 0px)$/)
+    expect(blink.shadows[2]).toBe(blink.shadows[0])
+    await page.keyboard.press('Backspace')
+    await expect(block).toHaveCount(0)
+    await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+    await page.keyboard.type('replacement')
+    await expect(content.locator('p')).toHaveText(['Before', 'replacement', 'After'])
+  })
+}
+
+test('consecutive atoms share a caret without merging code and prose', async ({ page }) => {
+  const content = await writeDocument(page, 'Before\n\n$$x$$\n\n```js\ncode\n```\n\nAfter')
+  const math = content.locator('div.fo-math')
+  const code = content.locator('pre')
+  const box = await math.boundingBox()
+  await page.mouse.click(box.x - 4, box.y + box.height / 2)
+  await expectBlockCaret(math, 'before')
+  await page.keyboard.press('End')
+  await expectBlockCaret(math)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Backspace')
+  await expectBlockCaret(math)
+  await page.keyboard.press('End')
+  await expectBlockCaret(code)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('Delete')
+  await expectBlockCaret(code)
+  await page.keyboard.press('Home')
+  await expectBlockCaret(math)
+  await expect(content.locator('p')).toHaveText(['Before', 'After'])
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('New')
+  await expect(content.locator('div.fo-math + p')).toHaveText('New')
+  await expect(code).toHaveText('code')
+  await expect(code).toHaveAttribute('data-lang', 'js')
+})
+
+test('Enter can insert multiple paragraphs after a block in a list item', async ({ page }) => {
+  const content = await writeDocument(page, '- Before\n  $$x$$\n  After\n- Next')
+  const item = content.locator('li').first()
+  const math = item.locator('div.fo-math')
+  await item.locator('p').last().click()
+  await page.keyboard.press('Home')
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press('ArrowLeft')
+    await expectBlockCaret(math)
+    await page.keyboard.press('Enter')
+  }
+  await page.keyboard.type('X')
+  await expect(item.locator('p')).toHaveText(['Before', 'X', '', 'After'])
+  await page.keyboard.press('Backspace')
+  await expect(item.locator('p')).toHaveText(['Before', '', '', 'After'])
+  await page.keyboard.press('Backspace')
+  await expectBlockCaret(math)
+  await expect(item.locator('p')).toHaveText(['Before', '', 'After'])
+  await expect(content.locator('li').last()).toHaveText('Next')
+})
+
+async function tableCaret(table) {
+  return table.evaluate((el) => {
+    const range = getSelection().getRangeAt(0).cloneRange()
+    const cell = [...el.querySelectorAll('th,td')].find((c) => c.contains(range.startContainer))
+    if (!cell || !range.collapsed) return null
+    range.setStart(cell, 0)
+    return [cell.parentElement.rowIndex, cell.cellIndex, range.toString().length]
+  })
+}
+
+test('Left and Right traverse text, empty cells and row boundaries in reading order', async ({
+  page,
+}) => {
+  const content = await writeDocument(page, '| A | B |\n| - | - |\n| | **cd** |')
+  const table = content.locator('table')
+  await table.locator('th').last().click()
+  await page.keyboard.press('Home')
+  for (const expected of [
+    [0, 1, 1],
+    [1, 0, 0],
+    [1, 1, 0],
+    [1, 1, 1],
+  ]) {
+    await page.keyboard.press('ArrowRight')
+    expect(await tableCaret(table)).toEqual(expected)
+  }
+  await page.keyboard.press('Shift+ArrowLeft')
+  expect(await page.evaluate(() => getSelection().toString())).toBe('c')
+  for (const expected of [
+    [1, 1, 0],
+    [1, 0, 0],
+    [0, 1, 1],
+    [0, 1, 0],
+    [0, 0, 1],
+    [0, 0, 0],
+  ]) {
+    await page.keyboard.press('ArrowLeft')
+    expect(await tableCaret(table)).toEqual(expected)
+  }
+  await page.keyboard.press('ArrowLeft')
+  await expectBlockCaret(table, 'before')
+})
+
+test('the table caret supports re-entry, replacement, undo and typing', async ({ page }) => {
+  const content = await writeDocument(page, 'Before\n\n| A | B |\n| - | - |\n| c | end |\n\nAfter')
+  const table = content.locator('table')
+  const last = table.locator('td').last()
+  await last.click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type('X')
+  await expect(last).toHaveText('eXnd')
+  await page.keyboard.press('End')
+  await page.keyboard.press('ArrowRight')
+  await expectBlockCaret(table)
+  await page.keyboard.press('ArrowLeft')
+  await expect(table).toHaveCSS('box-shadow', 'none')
+  await page.keyboard.type('!')
+  await expect(last).toHaveText('eXnd!')
+  await page.keyboard.press('Escape')
+  await expectBlockCaret(table)
+  await page.keyboard.press('Backspace')
+  await expect(table).toHaveCount(0)
+  await expect(content.locator('p')).toHaveText(['Before', '', 'After'])
+  await page.keyboard.press('Control+z')
+  await expectBlockCaret(table)
+  await page.keyboard.type('Start ')
+  await expect(content.locator('p')).toHaveText(['Before', 'Start After'])
+})
+
+test('a table can end a nested list item without a trailing line', async ({ page }) => {
+  const content = await writeDocument(
+    page,
+    '- Outer\n  - Inner\n    | A |\n    | - |\n    | x |\n  - Last',
+  )
+  const table = content.locator('li li > table:last-child')
+  await table.locator('td').click()
+  await page.keyboard.press('Alt+Enter')
+  await expectBlockCaret(table)
+  await page.keyboard.press('Shift+Enter')
+  await expect(content.locator('li li > table + p')).toHaveText('')
+  await page.keyboard.press('Backspace')
+  await expectBlockCaret(table)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Next')
+  await expect(table).toHaveCount(1)
+  await expect(content.locator('li li').nth(1)).toHaveText('Next')
+  await expect(content.locator('li li').last()).toHaveText('Last')
+})
+
+test('a final document formula keeps the caret at its edge until writing resumes', async ({
+  page,
+}) => {
+  const content = await writeDocument(page, 'Before\n\n$$x$$')
+  const formula = content.locator(':scope > div.fo-math')
+  const atEnd = async () => {
+    await expect(content.locator(':scope > div.fo-math:last-child')).toHaveCount(1)
+    expect(
+      await content.evaluate((root) => {
+        const selection = getSelection()
+        return selection.anchorNode === root && selection.anchorOffset === root.childNodes.length
+      }),
+    ).toBe(true)
+  }
+  await atEnd()
+  const initial = await formula.boundingBox()
+  await page.keyboard.press('ArrowLeft')
+  await expect(formula.locator('.fm-keyboard')).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await atEnd()
+  await page.keyboard.type('a')
+  await expect(content.locator('p')).toHaveText(['Before', 'a'])
+  expect((await formula.boundingBox()).y).toBeCloseTo(initial.y)
+  await page.keyboard.press('Backspace')
+  await atEnd()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('After')
+  await expect(content.locator('p')).toHaveText(['Before', 'After'])
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  await expect(page.locator('.fo-source')).toHaveValue('Before\n\n$$\nx\n$$\n\nAfter')
+})
+
+for (const [name, source, selector] of [
+  ['document', 'Before\n\n$$x$$\n\nAfter', '.fo-content'],
+  ['list item', '- Before\n  $$x$$\n  After\n- Next', '.fo-content li:first-child'],
+]) {
+  test(`Right Arrow then Backspace leaves a blank paragraph in the ${name}`, async ({ page }) => {
+    await writeDocument(page, source)
+    const parent = page.locator(selector)
+    const formula = parent.locator('div.fo-math')
+    await formula.click()
+    await page.keyboard.press('End')
+    await page.keyboard.press('ArrowRight')
+    await expect(formula.locator('.fm-keyboard')).toHaveCount(0)
+    await expectBlockCaret(formula)
+    await page.keyboard.press('Backspace')
+    await expect(formula).toHaveCount(0)
+    await expect(parent.locator('p')).toHaveText(['Before', '', 'After'])
+    await page.keyboard.type('New')
+    await expect(parent.locator('p')).toHaveText(['Before', 'New', 'After'])
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await expect(formula).toHaveAttribute('data-latex', 'x')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.type('Start ')
+    await expect(parent.locator('p')).toHaveText(['Before', 'Start After'])
+  })
+}
+
+test('Backspace after adjacent displays deletes just the final formula', async ({ page }) => {
+  const content = await writeDocument(page, '$$x$$\n\n$$y$$')
+  const formulas = content.locator('div.fo-math')
+  await page.keyboard.press('Backspace')
+  await expect(formulas).toHaveCount(1)
+  await expect(formulas).toHaveAttribute('data-latex', 'x')
+  await expect(content.locator('div.fo-math + p > br')).toHaveCount(1)
+  await page.keyboard.press('Control+z')
+  await expect(formulas).toHaveCount(2)
+})
+
+test('a final display formula leaves no empty line before the next item', async ({ page }) => {
+  const content = await writeDocument(page, '- first\n- last')
+  const item = content.locator('li').first()
+  await item.click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('$$x')
+  await page.keyboard.press('Enter')
+  const formula = item.locator(':scope > div.fo-math:last-child')
+  await expect(formula).toHaveCount(1)
+  const gap = await formula.evaluate(
+    (el) => el.parentElement.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+  )
+  expect(Math.abs(gap)).toBeLessThan(1)
+  await page.keyboard.type('a')
+  await expect(item.locator('p')).toHaveText(['first', 'a'])
+  await page.keyboard.press('Backspace')
+  await expect(formula).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('next')
+  await expect(formula).toHaveCount(1)
+  await expect(content.locator('li')).toHaveCount(3)
+  await expect(content.locator('li').nth(1)).toHaveText('next')
+  await expect(content.locator('li').last()).toHaveText('last')
 })
 
 test('a new list item can begin with a math container', async ({ page }) => {

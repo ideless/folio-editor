@@ -269,7 +269,7 @@ async function mathChecks() {
     expect('See $\\frac{a}{b}$!')
   })
   check('single click targets the numerator without moving the equation', () => {
-    start('$$\\frac{12}{34}$$')
+    start('Example\n\n$$\\frac{12}{34}$$')
     const node = $('.fo-math')
     node.scrollIntoView({ block: 'center' })
     const rect = $('mfrac mn').getBoundingClientRect()
@@ -283,7 +283,7 @@ async function mathChecks() {
     )
     const live = $('.fm-field mfrac mn').getBoundingClientRect()
     type('7')
-    expect('$$\n\\frac{712}{34}\n$$')
+    expect('Example\n\n$$\n\\frac{712}{34}\n$$')
     if (Math.abs(live.top - rect.top) > 3 || Math.abs(live.left - rect.left) > 3)
       throw Error('shift ' + (live.left - rect.left) + ',' + (live.top - rect.top))
   })

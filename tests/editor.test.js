@@ -133,6 +133,124 @@ test('inserting display math splits only the selected text in the innermost item
   assert.equal(editor.value, result)
 })
 
+test('beforeinput handles a paragraph after display math within the same list item', () => {
+  const root = mount('- Intro\n  $$x$$\n  **After**\n- Next')
+  const backspace = () =>
+    root.dispatchEvent(
+      new window.InputEvent('beforeinput', {
+        inputType: 'deleteContentBackward',
+        cancelable: true,
+      }),
+    )
+  const paragraph = $('div.fo-math + p')
+  const blank = document.createElement('p')
+  blank.append(document.createElement('br'))
+  paragraph.before(blank)
+  select(blank, 'start')
+  assert.equal(backspace(), false)
+  assert.equal(paragraph.previousSibling, $('div.fo-math'))
+  assert.equal(window.getSelection().anchorNode, $('li'))
+  assert.equal(window.getSelection().anchorOffset, 2)
+
+  const text = $('strong').firstChild
+  select(text, 'end')
+  assert.equal(backspace(), true)
+  select(text)
+  assert.equal(backspace(), true)
+  select(text, 'start')
+  assert.equal(backspace(), false)
+  assert.equal($('div.fo-math'), null)
+  assert.equal(window.getSelection().anchorNode, text)
+  assert.equal(window.getSelection().anchorOffset, 0)
+  assert.equal($('li:last-child').textContent, 'Next')
+  editor.execute('undo')
+  assert.ok($('li > div.fo-math + p > strong'))
+})
+
+test('beforeinput inserts a paragraph between adjacent blocks and undo restores the boundary', () => {
+  const root = mount('$$x$$\n\n```js\ncode\n```')
+  window.getSelection().collapse(root, 1)
+  const enter = new window.InputEvent('beforeinput', {
+    inputType: 'insertParagraph',
+    cancelable: true,
+  })
+  root.dispatchEvent(enter)
+  assert.ok(enter.defaultPrevented)
+  assert.equal($('div.fo-math + p').outerHTML, '<p><br></p>')
+  assert.equal(window.getSelection().anchorNode, $('div.fo-math + p'))
+  assert.equal($('pre').textContent, 'code')
+  editor.execute('undo')
+  assert.ok($('div.fo-math + pre'))
+  assert.equal(window.getSelection().anchorNode, root)
+  assert.equal(window.getSelection().anchorOffset, 1)
+  press(root, 'Delete')
+  assert.ok($('div.fo-math + p'))
+  assert.equal($('pre'), null)
+})
+
+test('backward deletion at a display boundary replaces it with an editable paragraph', async () => {
+  const root = mount('Before\n\n$$x$$')
+  $('div.fo-math').click()
+  press($('.fm-keyboard'), 'ArrowRight')
+  await Promise.resolve()
+  assert.equal(window.getSelection().anchorNode, root)
+  assert.equal(window.getSelection().anchorOffset, 2)
+  const deletion = new window.InputEvent('beforeinput', {
+    inputType: 'deleteContentBackward',
+    cancelable: true,
+  })
+  root.dispatchEvent(deletion)
+  assert.ok(deletion.defaultPrevented)
+  assert.equal(root.innerHTML, '<p>Before</p><p><br></p>')
+  assert.equal(window.getSelection().anchorNode, root.lastChild)
+  assert.equal(window.getSelection().anchorOffset, 0)
+  assert.equal(editor.value, 'Before')
+  editor.execute('undo')
+  assert.equal(root.lastChild.dataset.latex, 'x')
+  assert.equal(window.getSelection().anchorNode, root)
+})
+
+test('document-ending math needs no placeholder on load, insert or paste', () => {
+  const root = mount('$$x$$')
+  editor.focus()
+  assert.equal(root.childNodes.length, 1)
+  assert.equal(window.getSelection().anchorNode, root)
+  editor.insertFormula('y', true)
+  const paste = new window.Event('paste', { cancelable: true })
+  paste.clipboardData = { getData: () => '$$z$$' }
+  root.dispatchEvent(paste)
+  assert.deepEqual(
+    Array.from(root.children, (el) => el.dataset.latex),
+    ['x', 'y', 'z'],
+  )
+  assert.equal(window.getSelection().anchorNode, root)
+  assert.equal(window.getSelection().anchorOffset, 3)
+  editor.insertFormula('a')
+  assert.equal(root.querySelector('div.fo-math + p > span.fo-math').dataset.latex, 'a')
+})
+
+test('a final display in a list needs no placeholder after insertion, paste or editing', async () => {
+  const root = mount('- outer\n  - inner\n- next')
+  const item = $('li li')
+  select(item, 'end')
+  editor.insertFormula('x', true)
+  assert.equal(item.lastChild, $('li li > div.fo-math'))
+  assert.equal(window.getSelection().anchorNode, item)
+  const paste = new window.Event('paste', { cancelable: true })
+  paste.clipboardData = { getData: () => '$$y$$' }
+  root.dispatchEvent(paste)
+  assert.equal(item.lastChild.dataset.latex, 'y')
+  item.lastChild.click()
+  press($('.fm-keyboard'), 'Enter')
+  await Promise.resolve()
+  assert.equal(item.lastChild.dataset.latex, 'y')
+  assert.equal(item.querySelectorAll('p').length, 1)
+  assert.equal(
+    editor.value,
+    '- outer\n  - inner\n    $$\n    x\n    $$\n    $$\n    y\n    $$\n- next',
+  )
+})
+
 test('pasting a display into an existing multi-block item keeps its other blocks', () => {
   const root = mount('- first\n\n  second\n  - child\n- next')
   select($('li > p').firstChild, 'end')
@@ -878,7 +996,9 @@ test('table insertion, navigation, resizing, exit and undo', () => {
   press(root, 'Tab')
   assert.equal(selected(), table.rows[3].cells[0])
   press(root, 'Escape')
-  assert.equal(selected(), table.nextElementSibling)
+  assert.equal(selected(), root)
+  assert.equal(root.lastChild, table)
+  assert.equal(window.getSelection().anchorOffset, 1)
   editor.execute('undo')
   assert.equal($('table').rows.length, 3)
   editor.execute('deleteTable')

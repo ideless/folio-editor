@@ -165,6 +165,27 @@
 .fo-content {
   font: 400 var(--fo-size, 16px)/1.6 var(--fo-text, var(--fo-ui));
 }
+/* The native caret uses the surrounding text's line height. Paint this
+   boundary on the block so it follows its height, including after reflow. */
+.fo-content:focus:has([data-fo-caret]) {
+  caret-color: transparent;
+}
+.fo-content:focus [data-fo-caret] {
+  box-shadow: 1px 0 var(--fo-accent);
+}
+.fo-content:focus [data-fo-caret='before'] {
+  box-shadow: -1px 0 var(--fo-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fo-content:focus [data-fo-caret] {
+    animation: fo-caret-blink 1.06s steps(1) infinite;
+  }
+}
+@keyframes fo-caret-blink {
+  50% {
+    box-shadow: none;
+  }
+}
 .fo-content * {
   scroll-margin-top: 100px;
 }
@@ -324,11 +345,6 @@
   border-radius: 0;
   vertical-align: baseline;
   white-space: nowrap;
-  transition: background 0.15s;
-}
-.fo-math:hover,
-.fo-math:focus-visible {
-  background: var(--fo-soft);
 }
 .fo-math > math {
   margin: 0;
@@ -339,8 +355,12 @@
 .fo-math > math .fm-radical {
   margin-inline-end: 0.14em;
 }
+/* Chrome keeps a selection after a full-width inline box when the next
+   key is pressed, including at the end of the document. */
 div.fo-math {
-  display: block;
+  display: inline-block;
+  width: 100%;
+  vertical-align: middle;
   padding: 10px 5px;
   margin: 1em 0;
   overflow: auto;
@@ -348,7 +368,14 @@ div.fo-math {
 /* Center the same way as Forma's viewport. Inherited center alignment
    would also shift the SVG inside a labeled arrow. */
 div.fo-math:has(> math) {
-  display: flex;
+  display: inline-flex;
+}
+.fo-content :is(div.fo-math, pre, table):last-child,
+.fo-content :has(+ div.fo-math) {
+  margin-bottom: 0;
+}
+.fo-content div.fo-math + p {
+  margin-top: 0;
 }
 div.fo-math > math {
   flex: none;
@@ -394,6 +421,10 @@ div.fo-live .fm-viewport.fo-wide {
 }
 .fo-live .fm-field {
   min-width: 0.3em;
+}
+.fo-live .fm-caret {
+  width: 1px;
+  transform: none;
 }
 .fo-live .fm-field > math {
   margin: 0;

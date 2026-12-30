@@ -1,4 +1,4 @@
-import { closest, select } from './editing.js'
+import { after, atTextEdge, blockEdge, closest, select, setRange, textEdge } from './editing.js'
 import { addTableRow, emptyParagraph } from './markdown.js'
 import type { Command } from './ui.js'
 
@@ -47,37 +47,57 @@ export function editTable(cell: HTMLTableCellElement, command: Command) {
   }
 }
 
+function lastCell(table: HTMLTableElement) {
+  const row = table.rows[table.rows.length - 1]
+  return row.cells[row.cells.length - 1]
+}
+
+export function enterTable(table: HTMLTableElement, fromEnd: boolean) {
+  setRange(textEdge(fromEnd ? lastCell(table) : table.rows[0].cells[0], fromEnd))
+}
+
+function adjacentCell(cell: HTMLTableCellElement, backwards: boolean, vertical: boolean) {
+  const row = cell.parentElement as HTMLTableRowElement
+  const direction = backwards ? -1 : 1
+  const adjacent = cell.closest('table')!.rows[row.rowIndex + direction]
+  if (vertical) return adjacent?.cells[cell.cellIndex]
+  return (
+    row.cells[cell.cellIndex + direction] ?? adjacent?.cells[backwards ? row.cells.length - 1 : 0]
+  )
+}
+
 export function navigateTable(
   cell: HTMLTableCellElement,
+  range: Range,
   event: KeyboardEvent,
   edit: (action: () => void) => void,
 ) {
-  const table = cell.closest('table')!
-  const row = cell.parentElement as HTMLTableRowElement
-  const backwards = event.shiftKey
-  const direction = backwards ? -1 : 1
-  if (!['Tab', 'Enter', 'Escape'].includes(event.key)) return
-  event.preventDefault()
-  if (event.key === 'Escape' || (event.key === 'Enter' && event.altKey)) {
-    const next = table.nextElementSibling
-    if (next?.matches('p,div:not(.fo-math,[data-fo-block]),h1,h2,h3,h4,h5,h6'))
-      select(next, 'start')
-    else
-      edit(() => {
-        const p = emptyParagraph()
-        table.after(p)
-        select(p, 'start')
-      })
+  if (event.key.startsWith('Arrow')) {
+    if (!range.collapsed || event.shiftKey || event.altKey) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const backwards = event.key === 'ArrowLeft'
+    if (!atTextEdge(range, cell, backwards)) return
+    event.preventDefault()
+    const target = adjacentCell(cell, backwards, false)
+    if (target) {
+      setRange(textEdge(target, backwards))
+      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    } else {
+      const edge = blockEdge(cell.closest('table')!, backwards ? 'before' : 'after')
+      setRange(edge)
+    }
     return
   }
-  const adjacent = table.rows[row.rowIndex + direction]
-  const next =
-    event.key === 'Tab'
-      ? (row.cells[cell.cellIndex + direction] ??
-        adjacent?.cells[backwards ? row.cells.length - 1 : 0])
-      : adjacent?.cells[cell.cellIndex]
+  if (!['Tab', 'Enter', 'Escape'].includes(event.key)) return
+  const table = cell.closest('table')!
+  event.preventDefault()
+  if (event.key === 'Escape' || (event.key === 'Enter' && event.altKey)) {
+    after(table)
+    return
+  }
+  const next = adjacentCell(cell, event.shiftKey, event.key === 'Enter')
   if (next) select(next, 'start')
-  else if (!backwards)
+  else if (!event.shiftKey)
     edit(() => {
       const added = addTableRow(table, -1)
       select(added.cells[event.key === 'Tab' ? 0 : cell.cellIndex], 'start')
