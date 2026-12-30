@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
-import { readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const formaFonts = 'node_modules/forma-input/src/fonts'
@@ -25,10 +25,6 @@ function notices() {
   return files.map((path) => path + '\n' + readFileSync(path, 'utf8')).join('\n\n')
 }
 export default defineConfig({
-  // The linked Forma stylesheet resolves its fonts outside Vite's project root.
-  server: {
-    fs: { allow: ['.', realpathSync(formaFonts)] },
-  },
   plugins: [
     viteSingleFile(),
     {

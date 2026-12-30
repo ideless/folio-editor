@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { createServer, isFileServingAllowed } from 'vite'
 
@@ -20,6 +21,8 @@ test('the dev server can serve all fonts referenced by Forma’s CSS', async (t)
     [...faces, 'FormaScript.otf', 'FormaScriptScript.otf'].sort(),
   )
   for (const url of fonts) {
-    assert.ok(isFileServingAllowed(server.config, url), `Vite blocked ${url}`)
+    const file = join(server.config.root, url)
+    assert.ok(existsSync(file), `Missing font at ${url}`)
+    assert.ok(isFileServingAllowed(server.config, file), `Vite blocked ${url}`)
   }
 })

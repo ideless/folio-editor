@@ -42,7 +42,7 @@
   "devDependencies": {
     "@playwright/test": "1.64.1",
     "@types/mdast": "4.0.4",
-    "forma-input": "file:../forma",
+    "forma-input": "git+https://github.com/ideless/forma-input.git",
     "jsdom": "27.4.0",
     "micromark-util-types": "2.0.3",
     "prettier": "3.9.5",

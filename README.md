@@ -1,6 +1,6 @@
 # Folio Editor
 
-Folio Editor is a browser-based WYSIWYG Markdown editor with a TypeScript API. It uses [Forma](../forma) for structural math editing and MathML display.
+Folio Editor is a browser-based WYSIWYG Markdown editor with a TypeScript API. It uses [Forma](https://github.com/ideless/forma-input) for structural math editing and MathML display.
 
 ## Try the demo
 
@@ -12,10 +12,9 @@ The demo saves a single document in browser local storage when available. Use th
 
 ## Build locally
 
-Use Node.js 24 or newer and place the Forma checkout at `../forma`. Folio links to that directory. This build uses Forma revision `26bdc65`, which includes the New Computer Modern Book fonts, fallback glyphs and updated math layout. Earlier archives also labeled `0.2.4` may lack these fonts and the `inlineFractions` option. Rebuild Forma after updating its sources, then rebuild the Folio demo to include the changes.
+Use Node.js 24 or newer and Git. `npm ci` fetches Forma from GitHub at the revision pinned in `package-lock.json` and builds it automatically.
 
 ```sh
-(cd ../forma && npm ci && npm run build)
 npm ci
 npm run dev
 ```
@@ -31,10 +30,10 @@ npm run dev
 
 ## Embed with a bundler
 
-Run `npm pack` here. In the consuming project, install both the resulting archive and the matching Forma package. Forma is a peer dependency. The example below assumes all three project directories are siblings.
+Run `npm pack` here. In the consuming project, install the resulting archive and Folio’s peer dependency, Forma. This example assumes Folio is in `../folio-editor` and uses the same Forma revision as the lockfile.
 
 ```sh
-npm install ../forma ../folio-editor/folio-editor-0.1.0.tgz
+npm install git+https://github.com/ideless/forma-input.git#862ae3d1f01f698b6a8bcf56fd34312f7bf29451 ../folio-editor/folio-editor-0.1.0.tgz
 ```
 
 Mount into an empty element such as `<div id="editor"></div>`. Import the stylesheet once. It imports Forma’s CSS and bundled math, script and text fonts.
