@@ -1,5 +1,5 @@
 import { closest, setRange, hasContent, select } from './editing.js'
-import { emptyParagraph } from './markdown.js'
+import { emptyParagraph, isBlock } from './markdown.js'
 
 const lines = 'p,div,h1,h2,h3,h4,h5,h6,pre,li,blockquote'
 
@@ -109,12 +109,16 @@ export function clearFormattedLine(line: HTMLElement) {
 }
 
 export function toggleBlock(root: HTMLElement, range: Range, tag: string) {
-  let targets = Array.from(root.querySelectorAll<HTMLElement>(lines)).filter(
-    (el) =>
-      range.intersectsNode(el) &&
-      !el.closest('table,.fo-math,[data-fo-block]') &&
-      !el.querySelector(':scope > :is(' + lines + ',ul,ol,table)'),
-  )
+  const list = tag === 'ul' || tag === 'ol'
+  const container = list && closest(range.commonAncestorContainer, 'ul,ol')
+  const scope = container && root.contains(container) ? container : root
+  let targets = Array.from(scope.querySelectorAll<HTMLElement>(lines)).filter((el) => {
+    if (!range.intersectsNode(el) || el.closest('table,.fo-math,[data-fo-block]')) return false
+    // Change list markers once per item, keeping all of its blocks together.
+    if (list && scope.contains(el.closest('li')))
+      return el.matches('li') && !scope.contains(el.parentElement!.closest('li'))
+    return !Array.from(el.children).some(isBlock)
+  })
   if (!targets.length) return
   // A selection ending at the start of the next paragraph excludes that line.
   const last = targets.at(-1)!
@@ -130,7 +134,6 @@ export function toggleBlock(root: HTMLElement, range: Range, tag: string) {
   )
   const first = parts.findIndex((el) => el.contains(start))
   targets = parts.slice(first, parts.findIndex((el) => el.contains(end ?? start)) + 1)
-  const list = tag === 'ul' || tag === 'ol'
   const quote = tag === 'blockquote'
   const remove = targets.every((el) =>
     list
@@ -140,14 +143,21 @@ export function toggleBlock(root: HTMLElement, range: Range, tag: string) {
         : el.matches(tag),
   )
   let group: HTMLElement | undefined
-  for (const el of targets) {
-    // A loose list retains paragraph elements inside its items.
-    if (el.parentElement?.matches('li') && (list || tag === 'p')) {
-      const item = el.parentElement
-      lift(item)
-      item.replaceWith(...item.childNodes)
+  for (let el of targets) {
+    if (el.matches('li')) {
+      if (!list && tag !== 'p') {
+        const p = document.createElement('p')
+        p.append(...el.childNodes)
+        el.append(p)
+        el = p
+      } else {
+        lift(el)
+        if (remove && Array.from(el.children).some(isBlock)) {
+          el.replaceWith(...el.childNodes)
+          continue
+        }
+      }
     }
-    if (el.matches('li')) lift(el)
     if (el.parentElement?.matches('blockquote') && (quote || tag === 'p')) lift(el)
     const line = document.createElement(remove || quote ? 'p' : list ? 'li' : tag)
     line.append(...el.childNodes)

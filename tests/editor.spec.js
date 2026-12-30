@@ -318,6 +318,49 @@ test('empty list items become editable paragraphs between their neighbors', asyn
   await expect(content.locator('ol').last()).toHaveAttribute('start', '5')
 })
 
+test('type, revisit and continue after a display formula in a numbered item', async ({ page }) => {
+  const content = await writeDocument(page, '8. before\n9. next')
+  const item = content.locator('ol > li').first()
+  await item.click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('$$x')
+  await expect(item.locator('div.fo-live .fm-keyboard')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('after')
+  await expect(item.locator(':scope > p')).toHaveText(['before', 'after'])
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowLeft')
+  await expect(item.locator('.fm-keyboard')).toBeFocused()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('y')
+  await page.keyboard.press('Enter')
+  await expect(item.locator('div.fo-math')).toHaveAttribute('data-latex', 'y')
+  await page.keyboard.press('Control+z')
+  await expect(item.locator('div.fo-math')).toHaveAttribute('data-latex', 'x')
+  await expect(content.locator('li')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  await expect(page.locator('.fo-source')).toHaveValue(
+    '8. before\n   $$\n   x\n   $$\n   after\n9. next',
+  )
+})
+
+test('a new list item can begin with a math container', async ({ page }) => {
+  const content = await writeDocument(page, '- first\n- last')
+  await content.locator('li').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('\\math-container')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('x')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('result')
+  const item = content.locator('li').nth(1)
+  await expect(item.locator(':scope > div.fo-math:first-child')).toHaveAttribute('data-latex', 'x')
+  await expect(item.locator(':scope > p')).toHaveText('result')
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  await expect(page.locator('.fo-source')).toHaveValue('- first\n- $$\n  x\n  $$\n  result\n- last')
+})
+
 test('table actions appear only in cell commands, with distinct icons and undo', async ({
   page,
 }) => {

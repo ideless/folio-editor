@@ -201,15 +201,38 @@ export function parse(
     }
     switch (node.type) {
       case 'paragraph': {
-        // Also accept the common one-line display spelling $$x$$.
-        const only = node.children[0]
-        if (
-          node.children.length === 1 &&
-          only.type === 'inlineMath' &&
-          source.slice(node.position?.start.offset, node.position?.end.offset).startsWith('$$')
-        )
-          return formula(only.value, true)
-        return tag('p')
+        // A standalone $$x$$ line can share a Markdown paragraph with the
+        // surrounding prose, especially on indented list continuation lines.
+        const display = node.children.map((child, i, children) => {
+          if (child.type !== 'inlineMath' || !source.startsWith('$$', child.position?.start.offset))
+            return false
+          const prev = children[i - 1]
+          const next = children[i + 1]
+          return (
+            (!prev ||
+              prev.type === 'break' ||
+              (prev.type === 'text' && /[\r\n]$/.test(prev.value))) &&
+            (!next || next.type === 'break' || (next.type === 'text' && /^[\r\n]/.test(next.value)))
+          )
+        })
+        if (!display.includes(true)) return tag('p')
+        const parts = document.createDocumentFragment()
+        let p = document.createElement('p')
+        for (const [i, child] of node.children.entries()) {
+          if (display[i] && child.type === 'inlineMath') {
+            if (p.hasChildNodes()) parts.append(p)
+            parts.append(formula(child.value, true))
+            p = document.createElement('p')
+          } else if (child.type === 'text') {
+            let text = child.value
+            if (display[i - 1]) text = text.replace(/^(\r\n?|\n)/, '')
+            if (display[i + 1]) text = text.replace(/(\r\n?|\n)$/, '')
+            if (text) p.append(text)
+          } else if (child.type !== 'break' || !(display[i - 1] || display[i + 1]))
+            p.append(render(child))
+        }
+        if (p.hasChildNodes()) parts.append(p)
+        return parts
       }
       case 'heading':
         return tag('h' + node.depth)
@@ -357,6 +380,13 @@ function inline(node: Node): PhrasingContent[] {
   }
 }
 
+export function isBlock(node: Node): node is HTMLElement {
+  return (
+    node instanceof HTMLElement &&
+    node.matches('h1,h2,h3,h4,h5,h6,p,div,ul,ol,blockquote,pre,hr,table,[data-fo-block]')
+  )
+}
+
 // Native editing can leave bare text between blocks, particularly inside list items.
 function blocks(parent: Node): BlockContent[] {
   const result: BlockContent[] = []
@@ -366,10 +396,7 @@ function blocks(parent: Node): BlockContent[] {
     pending = []
   }
   for (const node of parent.childNodes) {
-    if (
-      !(node instanceof HTMLElement) ||
-      !node.matches('h1,h2,h3,h4,h5,h6,p,div,ul,ol,blockquote,pre,hr,table,[data-fo-block]')
-    ) {
+    if (!isBlock(node)) {
       pending.push(...inline(node))
       continue
     }
@@ -429,6 +456,8 @@ export function serialize(parent: Node) {
       bullet: '-',
       rule: '-',
       listItemIndent: 'one',
+      // Without a blank line, GFM consumes the next paragraph as a table row.
+      join: [(left) => (left.type === 'table' ? 1 : undefined)],
       extensions: [mathToMarkdown(), gfmStrikethroughToMarkdown(), gfmTableToMarkdown()],
     },
   )

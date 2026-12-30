@@ -1,4 +1,4 @@
-import { clean, emptyParagraph, formula, parse, type MarkdownOptions } from './markdown.js'
+import { clean, emptyParagraph, formula, isBlock, parse, type MarkdownOptions } from './markdown.js'
 
 export function closest(node: Node, selector: string) {
   return (
@@ -65,26 +65,52 @@ export function adjacentBlock(root: HTMLElement, range: Range, backward: boolean
   return neighbor
 }
 
-export function insertBlock(root: HTMLElement, range: Range, node: HTMLElement) {
+function listItem(root: HTMLElement, range: Range) {
+  const item = closest(range.commonAncestorContainer, 'li')
+  return root.contains(item) ? item : null
+}
+
+// Simple items have bare inline children. Once an item contains blocks, give
+// each run of prose its own paragraph so arrows and formula exits land in it.
+function wrapItemText(item: HTMLElement) {
+  let p = document.createElement('p')
+  for (const child of Array.from(item.childNodes)) {
+    if (!isBlock(child)) p.append(child)
+    else if (p.hasChildNodes()) {
+      // Promoting an empty inline formula can leave zero-length text nodes.
+      if (hasContent(p)) child.before(p)
+      p = document.createElement('p')
+    }
+  }
+  if (hasContent(p)) item.append(p)
+}
+
+export function besideBlock(node: HTMLElement, left = false) {
+  const sibling = left ? node.previousElementSibling : node.nextElementSibling
+  if (sibling && !sibling.matches('hr,.fo-math,table,[data-fo-block],ul,ol')) return sibling
+  const p = emptyParagraph()
+  if (left) node.before(p)
+  else node.after(p)
+  return p
+}
+
+export function insertBlock(root: HTMLElement, range: Range, node: HTMLElement, topLevel = false) {
+  const parent = topLevel ? root : (listItem(root, range) ?? root)
   range.deleteContents()
-  const block = topLevelBlock(root, range.startContainer)
-  if (block === root) {
+  const block = topLevelBlock(parent, range.startContainer)
+  if (block === parent) {
     range.insertNode(node)
   } else {
     const tail = document.createRange()
     tail.setStart(range.startContainer, range.startOffset)
     tail.setEndAfter(block)
     const rest = tail.extractContents()
-    root.insertBefore(node, block.nextSibling)
+    parent.insertBefore(node, block.nextSibling)
     if (hasContent(rest)) node.after(rest)
     if (!hasContent(block)) block.parentNode?.removeChild(block)
   }
-  if (
-    !node.nextElementSibling ||
-    node.nextElementSibling.matches('hr,.fo-math,table,[data-fo-block]')
-  )
-    node.after(emptyParagraph())
-  select(node.nextElementSibling!, 'start')
+  if (parent !== root) wrapItemText(parent)
+  select(besideBlock(node), 'start')
 }
 
 export function hasContent(node: Node) {
@@ -250,19 +276,20 @@ export function adjacentMath(root: HTMLElement, range: Range, direction: -1 | 1)
 // A display formula can split a paragraph before the user enters a single
 // symbol. Keep a copy of just that block so an empty visit can be discarded.
 export function insertDraft(root: HTMLElement, range: Range, node: HTMLElement) {
-  const block = topLevelBlock(root, range.startContainer)
+  const block = listItem(root, range) ?? topLevelBlock(root, range.startContainer)
   if (!range.collapsed || block === root) {
     insertBlock(root, range, node)
     return
   }
   const original = block.cloneNode(true)
+  const parent = block.parentNode!
   const point = position(block, range.startContainer, range.startOffset)
   const previous = block.previousSibling
   const following = block.nextSibling
   insertBlock(root, range, node)
   return () => {
     const split = document.createRange()
-    split.selectNodeContents(root)
+    split.selectNodeContents(parent)
     if (previous) split.setStartAfter(previous)
     if (following) split.setEndBefore(following)
     split.deleteContents()

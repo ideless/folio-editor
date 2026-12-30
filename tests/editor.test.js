@@ -84,6 +84,111 @@ test('literal HTML and dangerous protocols stay inert', () => {
   assert.match(dom.textContent, /script/)
 })
 
+test('list continuation lines render display math between paragraphs and nested blocks', () => {
+  const source = [
+    '9. **Given** $x$',
+    '   $$x+1$$',
+    '   then *solve*',
+    '   - $$',
+    '     y',
+    '     $$',
+    '10. Keep $$z$$ inline',
+  ].join('\n')
+  const dom = parse(source)
+  const item = dom.querySelector('li')
+  assert.deepEqual(
+    Array.from(item.children, (el) => el.tagName),
+    ['P', 'DIV', 'P', 'UL'],
+  )
+  assert.equal(item.querySelector('strong').textContent, 'Given')
+  assert.equal(item.querySelector('em').textContent, 'solve')
+  assert.deepEqual(
+    Array.from(dom.querySelectorAll('div.fo-math'), (el) => el.dataset.latex),
+    ['x+1', 'y'],
+  )
+  assert.deepEqual(
+    Array.from(dom.querySelectorAll('span.fo-math'), (el) => el.dataset.latex),
+    ['x', 'z'],
+  )
+  const normalized = source.replace('$$x+1$$', () => '$$\n   x+1\n   $$').replace('$$z$$', '$z$')
+  assert.equal(serialize(dom), normalized)
+  assert.equal(serialize(parse(normalized)), normalized)
+})
+
+test('inserting display math splits only the selected text in the innermost item', () => {
+  const source = '3. outer\n   - **abcd** tail\n   - next\n4. last'
+  const root = mount(source)
+  const text = $('strong').firstChild
+  window.getSelection().setBaseAndExtent(text, 1, text, 3)
+  editor.insertFormula('x', true)
+  const result =
+    '3. outer\n   - **a**\n     $$\n     x\n     $$\n     **d** tail\n   - next\n4. last'
+  assert.equal(editor.value, result)
+  assert.equal(window.getSelection().anchorNode, $('ul li > div.fo-math + p'))
+  assert.equal(root.querySelectorAll('li').length, 4)
+  editor.execute('undo')
+  assert.equal(editor.value, source)
+  assert.equal(window.getSelection().toString(), 'bc')
+  editor.execute('redo')
+  assert.equal(editor.value, result)
+})
+
+test('pasting a display into an existing multi-block item keeps its other blocks', () => {
+  const root = mount('- first\n\n  second\n  - child\n- next')
+  select($('li > p').firstChild, 'end')
+  const paste = new window.Event('paste', { cancelable: true })
+  paste.clipboardData = { getData: () => '$$x$$' }
+  root.dispatchEvent(paste)
+  assert.equal(editor.value, '- first\n  $$\n  x\n  $$\n  second\n  - child\n- next')
+  assert.equal(window.getSelection().anchorNode, $('li > div.fo-math + p'))
+  assert.equal($('li > div.fo-math + p').textContent, 'second')
+})
+
+test('block commands and tables stay in the item when Markdown is reloaded', () => {
+  mount('- example\n- next')
+  select($('li').firstChild, 'end')
+  editor.execute('codeBlock')
+  assert.equal($('li > pre').textContent, 'example')
+  press(editor.content, 'Enter')
+  assert.equal($('li > pre').textContent, 'example\n')
+  editor.value = '- beforeafter\n- next'
+  window.getSelection().collapse($('li').firstChild, 6)
+  editor.execute('table')
+  assert.equal($('li > table').rows.length, 3)
+  const dom = parse(editor.value)
+  assert.equal(dom.querySelector('li > table').rows.length, 3)
+  assert.equal(dom.querySelector('li > table + p').textContent, 'after')
+  assert.equal(dom.querySelector('li:last-child').textContent, 'next')
+})
+
+test('an empty math draft restores only its item and the original caret', async () => {
+  const source = '1. first\n2. middle\n3. last'
+  mount(source)
+  const first = $('li')
+  const last = $('li:last-child')
+  window.getSelection().collapse($('li:nth-child(2)').firstChild, 3)
+  editor.execute('math-container')
+  assert.ok($('li:nth-child(2) > div.fo-live'))
+  press($('.fm-keyboard'), 'Escape')
+  await Promise.resolve()
+  assert.equal(editor.value, source)
+  assert.equal($('li'), first)
+  assert.equal($('li:last-child'), last)
+  assert.equal(window.getSelection().anchorNode, $('li:nth-child(2)').firstChild)
+  assert.equal(window.getSelection().anchorOffset, 3)
+})
+
+test('changing and removing list markers keeps an item’s blocks together', () => {
+  mount('3. first\n4. before\n   $$\n   x\n   $$\n   after\n5. last')
+  select($('li > p:last-child').firstChild, 'end')
+  editor.execute('bulletList')
+  assert.equal(editor.value, '3. first\n\n- before\n  $$\n  x\n  $$\n  after\n\n5. last')
+  assert.equal($('ul').children.length, 1)
+  editor.execute('bulletList')
+  assert.equal(editor.value, '3. first\n\nbefore\n\n$$\nx\n$$\n\nafter\n\n5. last')
+  assert.equal(window.getSelection().anchorNode.textContent, 'after')
+})
+
 const fields = {
   match: /^ *<!-- (\w+) --> *$/g,
   render(match) {
@@ -517,6 +622,16 @@ test('clipboard carries LaTeX instead of flattened math glyphs', () => {
   }
   content.dispatchEvent(copy)
   assert.equal(text, 'Example $a^2$')
+})
+test('copying numbered items retains the display math and its indentation', () => {
+  const source = '9. second\n   $$\n   x\n   $$\n   after\n10. last'
+  const content = mount('8. first\n' + source)
+  window.getSelection().setBaseAndExtent($('ol'), 1, $('ol'), 3)
+  let text
+  const copy = new window.Event('copy', { cancelable: true })
+  copy.clipboardData = { setData: (_, value) => (text = value) }
+  content.dispatchEvent(copy)
+  assert.equal(text, source)
 })
 test('leaving an empty block draft restores the original paragraph and caret', async () => {
   const content = mount('ab')

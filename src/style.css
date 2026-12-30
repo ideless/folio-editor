@@ -243,6 +243,15 @@
   padding-left: 0.25em;
   margin: 0.2em 0;
 }
+.fo-content li > :is(p, div, pre, blockquote, table, ul, ol) {
+  margin-block: 0.45em;
+}
+.fo-content li > :first-child {
+  margin-top: 0;
+}
+.fo-content li > :last-child {
+  margin-bottom: 0;
+}
 .fo-content blockquote {
   margin: 1em 1.6em;
   padding-left: 1em;

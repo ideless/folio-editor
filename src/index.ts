@@ -23,6 +23,7 @@ import {
   after,
   insertInline,
   insertBlock,
+  besideBlock,
   insertDraft,
   toggleCode,
   completeMarkup,
@@ -482,12 +483,7 @@ export class MarkdownEditor {
       node.replaceWith(replacement)
       if (display && scrollLeft) replacement.scrollLeft = scrollLeft
       if (display && direction) {
-        let target = left ? replacement.previousElementSibling : replacement.nextElementSibling
-        if (!target || target.matches('hr,.fo-math,table,[data-fo-block]')) {
-          target = emptyParagraph()
-          if (left) replacement.before(target)
-          else replacement.after(target)
-        }
+        const target = besideBlock(replacement, left)
         caret.selectNodeContents(target)
         if (left && target.lastChild instanceof Element && target.lastChild.matches('br'))
           caret.setEndBefore(target.lastChild)
@@ -696,6 +692,18 @@ export class MarkdownEditor {
       )
         return
       e.preventDefault()
+      // A range spanning sibling items clones the li elements without their
+      // list. Keep the container so nested blocks retain their indentation.
+      const parent = r.commonAncestorContainer
+      if (parent instanceof HTMLElement && parent.matches('ul,ol')) {
+        const list = parent.cloneNode(false) as HTMLElement
+        if (parent.matches('ol')) {
+          const index = Array.from(parent.children).findIndex((li) => r.intersectsNode(li))
+          list.setAttribute('start', String(Number(parent.getAttribute('start') ?? 1) + index))
+        }
+        list.append(fragment)
+        fragment.append(list)
+      }
       e.clipboardData.setData('text/plain', serialize(fragment))
       if (e.type === 'cut')
         this.edit(() => {
@@ -746,11 +754,12 @@ export class MarkdownEditor {
           }
           const last = fragment.lastElementChild
           const marker = element('div')
-          insertBlock(content, range, marker)
+          // Extension markers are only supported at the document level.
+          insertBlock(content, range, marker, !!fragment.querySelector('[data-fo-block]'))
           // insertBlock already supplies a caret position after the paste.
           if (
             last?.matches('p:has(> br:only-child)') &&
-            last.previousElementSibling?.matches('[data-fo-block],table')
+            last.previousElementSibling?.matches('[data-fo-block],table,div.fo-math,hr')
           )
             last.remove()
           marker.replaceWith(fragment)

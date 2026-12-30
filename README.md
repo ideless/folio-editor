@@ -111,6 +111,21 @@ Block buttons and backslash commands toggle the current line. With a selection, 
 
 Mod is Control or Command. Some systems reserve Command+M for minimizing a window. Use Control+M or the menu there. Complete paired Markdown delimiters to format text while typing. Use Alt+Enter to exit a code block. Press Backspace or Delete in an empty list item, quote, heading or code block to turn it into an empty paragraph in place.
 
+## Editing lists
+
+Type `$$` or choose `\math-container` inside a list item to insert a display formula. Press Enter in the formula to continue writing in the same item. A formula can also be the first block in an item. Changing between bullets and numbers keeps the item's paragraphs, formulas, tables and nested lists together.
+
+In Markdown, indent continuation lines to align with the first character after the list marker. Folio also accepts `$$x^2$$` on its own line and writes it with separate fences after editing.
+
+```markdown
+1. Square the expression.
+   $$
+   (x+1)^2 = x^2 + 2x + 1
+   $$
+   Collect the terms.
+2. Check the result.
+```
+
 ## Editing tables
 
 Type `\table` and press Enter to insert three columns with a header and two body rows. You can also paste a GitHub Flavored Markdown table. Cells support inline formatting, links and inline math. Set column alignment in the Markdown separator row with `:---`, `:---:` or `---:`.
