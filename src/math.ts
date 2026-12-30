@@ -2,10 +2,10 @@ import { FormulaInput } from 'forma-input'
 import type { MarkdownOptions } from './markdown.js'
 import { element, positionCommandMenu } from './ui.js'
 
-type Direction = -1 | 1
+export type MathExit = -1 | 1 | 'remove'
 interface Callbacks {
   change: (value: string) => void
-  exit: (direction?: Direction) => void
+  exit: (direction?: MathExit) => void
   promote: () => void
 }
 
@@ -99,7 +99,10 @@ export class MathSession {
     let empty = false
     this.keyboard.addEventListener(
       'keydown',
-      () => {
+      (e) => {
+        // Forma blurs on Escape. Chrome can run the focusout microtask
+        // before keydown bubbles back to the formula.
+        if (e.key === 'Escape' && !e.isComposing) this.leaving = 1
         empty = !this.field.value && !input.classList.contains('fm-searching')
       },
       { capture: true, signal },
@@ -113,10 +116,10 @@ export class MathSession {
         if (e.key === 'Tab' && !e.defaultPrevented) {
           e.preventDefault()
           this.deferExit(e.shiftKey ? -1 : 1)
-        } else if (e.key === 'Escape' && document.activeElement !== this.keyboard) {
-          this.deferExit(1)
+        } else if (e.key === 'Escape' && document.activeElement === this.keyboard) {
+          this.leaving = undefined
         } else if ((e.key === 'Backspace' || e.key === 'Delete') && empty && !node.dataset.latex) {
-          this.deferExit(e.key === 'Backspace' ? -1 : 1)
+          this.deferExit('remove')
         }
       },
       { signal },
@@ -180,8 +183,11 @@ export class MathSession {
     source.select()
     this.warn('Edit the LaTeX to repair this formula.')
   }
-  private leaving?: Direction
-  private deferExit(direction: Direction) {
+  exit(direction?: MathExit) {
+    this.callbacks.exit(direction)
+  }
+  private leaving?: MathExit
+  private deferExit(direction: MathExit) {
     this.leaving = direction
     queueMicrotask(() => {
       if (!this.events.signal.aborted) this.callbacks.exit(direction)

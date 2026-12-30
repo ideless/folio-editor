@@ -161,7 +161,7 @@ test('block commands and tables stay in the item when Markdown is reloaded', () 
   assert.equal(dom.querySelector('li:last-child').textContent, 'next')
 })
 
-test('an empty math draft restores only its item and the original caret', async () => {
+test('explicitly deleting a new empty display restores its list item and caret', async () => {
   const source = '1. first\n2. middle\n3. last'
   mount(source)
   const first = $('li')
@@ -169,7 +169,7 @@ test('an empty math draft restores only its item and the original caret', async 
   window.getSelection().collapse($('li:nth-child(2)').firstChild, 3)
   editor.execute('math-container')
   assert.ok($('li:nth-child(2) > div.fo-live'))
-  press($('.fm-keyboard'), 'Escape')
+  press($('.fm-keyboard'), 'Delete')
   await Promise.resolve()
   assert.equal(editor.value, source)
   assert.equal($('li'), first)
@@ -600,6 +600,38 @@ test('a second dollar opens display math without showing math controls', () => {
   typeMath('x')
   assert.equal(editor.value, '$$\nx\n$$')
 })
+test('empty inline math survives blur, reload and reopening', async () => {
+  const changes = []
+  const content = mount('ab', { onChange: (value) => changes.push(value) })
+  window.getSelection().collapse($('p').firstChild, 1)
+  press(content, '$')
+  $('.fm-keyboard').blur()
+  await Promise.resolve()
+  assert.deepEqual(changes, ['a$ $b'])
+  assert.ok($('span.fo-math .fm-empty'))
+  editor.value = editor.value
+  assert.equal($('span.fo-math').dataset.latex, '')
+  $('span.fo-math').click()
+  typeMath('x')
+  assert.equal(editor.value, 'a$x$b')
+})
+
+test('clearing a formula keeps it until explicitly removed', async () => {
+  mount('a$x$b')
+  $('.fo-math').click()
+  press($('.fm-keyboard'), 'Backspace')
+  press($('.fm-keyboard'), 'Tab')
+  await Promise.resolve()
+  assert.equal(editor.value, 'a$ $b')
+  $('.fo-math').click()
+  press($('.fm-keyboard'), 'Backspace')
+  await Promise.resolve()
+  assert.equal(editor.value, 'ab')
+  editor.execute('undo')
+  assert.equal(editor.value, 'a$ $b')
+  editor.execute('undo')
+  assert.equal(editor.value, 'a$x$b')
+})
 test('remove formula and undo', async () => {
   mount('a$x$b')
   $('.fo-math').click()
@@ -633,17 +665,23 @@ test('copying numbered items retains the display math and its indentation', () =
   content.dispatchEvent(copy)
   assert.equal(text, source)
 })
-test('leaving an empty block draft restores the original paragraph and caret', async () => {
+test('leaving an empty display keeps the block and moves to the following paragraph', async () => {
   const content = mount('ab')
   window.getSelection().collapse($('p').firstChild, 1)
   editor.execute('displayFormula')
   assert.ok($('div.fo-live'))
   press($('.fm-keyboard'), 'Escape')
   await Promise.resolve()
-  assert.equal(content.innerHTML, '<p>ab</p>')
-  assert.equal(window.getSelection().anchorNode, $('p').firstChild)
-  assert.equal(window.getSelection().anchorOffset, 1)
+  assert.equal(editor.value, 'a\n\n$$\n$$\n\nb')
+  assert.equal($('div.fo-math').dataset.latex, '')
+  assert.equal(window.getSelection().anchorNode, $('div.fo-math + p'))
+  assert.equal(window.getSelection().anchorOffset, 0)
+  editor.execute('undo')
   assert.equal(editor.value, 'ab')
+  editor.execute('redo')
+  assert.equal(content.querySelector('div.fo-math').dataset.latex, '')
+  editor.value = editor.value
+  assert.ok($('div.fo-math .fm-empty'))
 })
 test('math-container inserts a block and the command list has no LaTeX symbols', () => {
   const content = command('\\')

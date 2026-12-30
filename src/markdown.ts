@@ -39,6 +39,7 @@ export function formula(
   display: boolean,
   inlineFractions?: MarkdownOptions['inlineFractions'],
 ) {
+  if (!value.trim()) value = ''
   const el = document.createElement(display ? 'div' : 'span')
   el.className = 'fo-math'
   el.dataset.latex = value
@@ -352,8 +353,8 @@ export const clean = (text: string) => text.replaceAll('\u200b', '').replaceAll(
 function inline(node: Node): PhrasingContent[] {
   if (node.nodeType === Node.TEXT_NODE) return [{ type: 'text', value: clean(node.textContent!) }]
   if (!(node instanceof HTMLElement)) return []
-  if (node.dataset.latex != null)
-    return node.dataset.latex ? [{ type: 'inlineMath', value: node.dataset.latex }] : []
+  // A space keeps empty inline delimiters separate. Bare $$ starts a display block.
+  if (node.dataset.latex != null) return [{ type: 'inlineMath', value: node.dataset.latex || ' ' }]
   const children = Array.from(node.childNodes).flatMap(inline)
   const url = node.dataset.url ?? node.getAttribute('href') ?? node.getAttribute('src') ?? ''
   switch (node.tagName) {
@@ -404,7 +405,7 @@ function blocks(parent: Node): BlockContent[] {
     if (node.dataset.foBlock != null) {
       result.push({ type: 'html', value: node.dataset.foBlock })
     } else if (node.dataset.latex != null) {
-      if (node.dataset.latex) result.push({ type: 'math', value: node.dataset.latex })
+      result.push({ type: 'math', value: node.dataset.latex })
     } else if (node.matches('h1,h2,h3,h4,h5,h6'))
       result.push({
         type: 'heading',

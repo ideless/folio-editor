@@ -152,7 +152,7 @@ Inline fractions use Forma’s compact sizing by default. Set `inlineFractions: 
 - LaTeX suggestions such as `\frac` and `\sqrt` appear only inside a formula. The original `formula` and `displayFormula` names remain available through `execute()` for existing applications.
 - Click a formula or use Left or Right Arrow at its edge. Forma places the caret in the expression. The formatting toolbar stays in place. To edit the LaTeX source or change the dollar delimiters, switch to Markdown mode.
 - Use `\` for symbol search, Tab and Shift+Tab for slots, and arrow keys for navigation. At the outer level, Enter, Escape, Tab or crossing an edge returns to the document. You can also click back into prose.
-- Changes update Markdown as you type. While the field is active, undo and redo operate within Forma. After you leave, document undo restores the formula as it was before the editing session. Leaving an untouched empty field discards it.
+- Changes update Markdown as you type. While the field is active, undo and redo operate within Forma. After you leave, document undo restores the formula as it was before the editing session. Empty formulas stay in the document when you leave. Press Backspace or Delete inside an already empty formula to remove it.
 
 ## Scope
 

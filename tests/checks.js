@@ -370,16 +370,16 @@ async function mathChecks() {
     $('.fo-popover [aria-label="Inline math"]').click()
     expect('$x+y$')
   })
-  check('empty block restores the original text on exit', () => {
+  check('Escape keeps an empty display formula', () => {
     start('ab')
     getSelection().collapse($('p').firstChild, 1)
     editor.execute('displayFormula')
     key('Escape')
   })
   await Promise.resolve()
-  check('continued typing at a discarded draft', () => {
+  check('continued typing after an empty display formula', () => {
     type('z')
-    expect('azb')
+    expect('a\n\n$$\n$$\n\nzb')
   })
   stage.style.width = '390px'
   editor.value = '# Example\n\nA note with $x^2$ and **bold** text.'

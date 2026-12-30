@@ -1,6 +1,6 @@
 import { toggleBlock, emptyFormattedLine, clearFormattedLine } from './blocks.js'
 import { tableCell, editTable, navigateTable, crossesTable } from './tables.js'
-import { MathSession } from './math.js'
+import { MathSession, type MathExit } from './math.js'
 import { ChevronDown, PenLine, FileCode2 } from 'lucide'
 import {
   parse,
@@ -117,7 +117,6 @@ export class MarkdownEditor {
   private menu = new CommandMenu()
   private linkPopup = new LinkPopup()
   private math?: MathSession
-  private discardDraft?: () => Range
   private history = new History(this.content)
   private events = new AbortController()
   private saved?: Range
@@ -155,7 +154,6 @@ export class MarkdownEditor {
     return this.markdown
   }
   set value(value: string) {
-    this.discardDraft = undefined
     this.math?.destroy()
     this.math = undefined
     this.linkPopup.close()
@@ -168,7 +166,7 @@ export class MarkdownEditor {
   }
   setMode(mode: 'write' | 'markdown') {
     if (mode === this.mode) return
-    this.finishMath(1)
+    this.math?.exit(1)
     this.linkPopup.close()
     this.menu.close()
     if (mode === 'markdown') this.source.value = this.markdown
@@ -200,7 +198,6 @@ export class MarkdownEditor {
   destroy() {
     this.events.abort()
     this.menu.close()
-    this.discardDraft = undefined
     this.math?.destroy()
     this.math = undefined
     this.linkPopup.close()
@@ -355,7 +352,7 @@ export class MarkdownEditor {
     if (key === 'formula') key = 'inline-math'
     if (key === 'displayFormula') key = 'math-container'
     if (this.mode === 'markdown') this.setMode('write')
-    this.finishMath(1)
+    this.math?.exit(1)
     this.menu.close()
     this.linkPopup.close()
     this.focus()
@@ -400,7 +397,7 @@ export class MarkdownEditor {
   /** Insert rendered LaTeX and leave the caret in the document. */
   insertFormula(latex: string, display = false) {
     if (!latex.trim()) return
-    this.finishMath(1)
+    this.math?.exit(1)
     this.setMode('write')
     const selection = this.range()
     if (crossesTable(selection) || (display && tableCell(selection.startContainer))) return
@@ -413,7 +410,7 @@ export class MarkdownEditor {
 
   private openFormula(display: boolean, existing?: HTMLElement) {
     if (this.math?.node === existing && existing) return
-    this.finishMath()
+    this.math?.exit()
     this.menu.close()
     this.linkPopup.close()
     const range = this.range()
@@ -421,37 +418,50 @@ export class MarkdownEditor {
     if (crossesTable(range) || (display && tableCell(range.startContainer))) return
     if (this.options.blocks?.length && intersectsBlock(this.content, range)) return
     const commit = this.history.begin(range)
-    const node = existing ?? formula(range.toString(), display, this.options.inlineFractions)
-    if (!existing) {
-      if (display && !node.dataset.latex) this.discardDraft = insertDraft(this.content, range, node)
-      else if (display) insertBlock(this.content, range, node)
-      else insertInline(range, node)
-    }
-    this.math = new MathSession(
-      node,
-      {
-        change: (value) => {
-          if (value === node.dataset.latex) return
-          commit()
-          node.dataset.latex = value
-          this.change()
+    const start = (node: HTMLElement, at: Range) => {
+      let rollback: (() => Range) | undefined
+      const inserting = node !== existing
+      if (inserting) {
+        if (node.tagName === 'SPAN') insertInline(at, node)
+        else if (node.dataset.latex) insertBlock(this.content, at, node)
+        else rollback = insertDraft(this.content, at, node)
+      }
+      this.math = new MathSession(
+        node,
+        {
+          change: (value) => {
+            if (value === node.dataset.latex) return
+            commit()
+            node.dataset.latex = value
+            this.change()
+          },
+          exit: (dir) => {
+            // Defer an empty insertion until exit so the first $ of $$ is
+            // never published as a separate inline formula.
+            const remove = dir === 'remove'
+            if ((inserting && !remove) || (existing && remove)) commit()
+            this.finishMath(dir, rollback)
+            if (remove || (inserting && !node.dataset.latex)) this.change()
+            else this.update()
+          },
+          promote: () => {
+            if (tableCell(node)) return
+            // Reuse the original undo snapshot for the whole shortcut.
+            this.finishMath('remove')
+            start(formula('', true), this.range())
+          },
         },
-        exit: (dir) => this.finishMath(dir),
-        promote: () => {
-          if (tableCell(node)) return
-          this.finishMath(1)
-          this.openFormula(true)
-        },
-      },
-      this.options.inlineFractions,
-    )
-    if (!existing && node.dataset.latex) {
-      commit()
-      this.change()
+        this.options.inlineFractions,
+      )
+      if (inserting && node.dataset.latex) {
+        commit()
+        this.change()
+      }
     }
+    start(existing ?? formula(range.toString(), display, this.options.inlineFractions), range)
   }
 
-  private finishMath(direction?: -1 | 1) {
+  private finishMath(direction?: MathExit, rollback?: () => Range) {
     const session = this.math
     if (!session) return
     this.math = undefined
@@ -460,13 +470,12 @@ export class MarkdownEditor {
     const value = node.dataset.latex!
     const scrollLeft = session.viewport.scrollLeft
     session.destroy()
-    const rollback = this.discardDraft
-    this.discardDraft = undefined
-    const caret = !value && rollback ? rollback() : document.createRange()
+    const remove = direction === 'remove'
+    let caret = document.createRange()
     const left = direction === -1
-    if (!value && rollback) {
-      this.change()
-    } else if (!value) {
+    if (remove && rollback) {
+      caret = rollback()
+    } else if (remove) {
       caret.setStartBefore(node)
       node.remove()
       const parent = caret.startContainer
@@ -497,7 +506,6 @@ export class MarkdownEditor {
       this.content.focus({ preventScroll: true })
       setRange(caret)
     }
-    this.update()
   }
   private openLink() {
     const r = this.range()
@@ -537,7 +545,7 @@ export class MarkdownEditor {
     document.addEventListener(
       'pointerdown',
       (e) => {
-        if (this.math && !this.math.node.contains(e.target as Node)) this.finishMath()
+        if (this.math && !this.math.node.contains(e.target as Node)) this.math?.exit()
         if (!linkPopup.root.hidden && !linkPopup.root.contains(e.target as Node)) linkPopup.close()
         if (!menu.root.contains(e.target as Node) && !this.opener?.contains(e.target as Node))
           menu.close()

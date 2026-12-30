@@ -274,7 +274,7 @@ export function adjacentMath(root: HTMLElement, range: Range, direction: -1 | 1)
 }
 
 // A display formula can split a paragraph before the user enters a single
-// symbol. Keep a copy of just that block so an empty visit can be discarded.
+// symbol. Restore that block if they explicitly delete the new empty field.
 export function insertDraft(root: HTMLElement, range: Range, node: HTMLElement) {
   const block = listItem(root, range) ?? topLevelBlock(root, range.startContainer)
   if (!range.collapsed || block === root) {
