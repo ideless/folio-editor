@@ -1,0 +1,146 @@
+# Folio Markdown
+
+Folio is a browser-based WYSIWYG Markdown editor with a TypeScript API. It uses [Forma](../forma) for structural math editing and MathML display.
+
+## Try the demo
+
+Open [demo-dist/index.html](demo-dist/index.html) in Chrome after building. It includes the scripts, fonts, styles and sample illustration in one HTML file. Click a numerator or denominator to edit it in place. To create a fraction while writing, press `$` to enter inline math, then type `\frac` and press Enter. Type `a`, Tab, `b`, then use Right Arrow to move out of the fraction and back into prose.
+
+The demo builds a table of contents from the document headings. Use Search to step through matches in the current view. Appearance controls the text size, page width and color scheme. On small screens, the menu button opens Contents and the type button opens Appearance.
+
+The demo saves a single document in browser local storage when available. Use the filename menu to open a Markdown file, start a document, rename it or restore the example. Export downloads a Markdown file. The sample graph uses the demo’s image resolver for `normal.svg`. Copy Markdown and Export embed the graph as a data URI in a reference definition. Some Markdown readers hide data images.
+
+## Build locally
+
+Use Node.js 24 or newer and place the Forma checkout at `../forma`. Folio links to that directory. This build uses Forma revision `26bdc65`, which includes the New Computer Modern Book fonts, fallback glyphs and updated math layout. Earlier archives also labeled `0.2.4` may lack these fonts and the `inlineFractions` option. Rebuild Forma after updating its sources, then rebuild the Folio demo to include the changes.
+
+```sh
+(cd ../forma && npm ci && npm run build)
+npm ci
+npm run dev
+```
+
+| Command | Result |
+| --- | --- |
+| `npm run build` | ES modules and declarations in `dist/` |
+| `npm run demo:build` | Type-checked, self-contained `demo-dist/index.html` |
+| `npm test` | DOM, Markdown, command, history and Forma integration tests |
+| `npm run check:build` | Open `check-dist/index.html` in Chrome to run native editing checks |
+| `npm run test:browser` | Playwright checks of the built demo and native editing page. Requires `npx playwright install chromium` |
+| `npm pack` | Installable library archive |
+
+## Embed with a bundler
+
+Run `npm pack` here. In the consuming project, install both the resulting archive and the matching Forma package. Forma is a peer dependency. The example below assumes all three project directories are siblings.
+
+```sh
+npm install ../forma ../folio/folio-markdown-0.1.0.tgz
+```
+
+Mount into an empty element such as `<div id="editor"></div>`. Import the stylesheet once. It imports Forma’s CSS and bundled math, script and text fonts.
+
+```ts
+import { MarkdownEditor } from 'folio-markdown'
+import 'folio-markdown/style.css'
+
+const editor = new MarkdownEditor(document.querySelector<HTMLElement>('#editor')!, {
+  value: '# Notes\n\nA **square** has area $s^2$.',
+  onChange(markdown) {
+    console.log(markdown)
+  }
+})
+
+editor.focus()
+editor.insertFormula('\\frac{a}{b}', true)
+```
+
+| API | Behavior |
+| --- | --- |
+| `value` | Read Markdown or replace the document. Assignment clears history and does not call `onChange`. |
+| `mode`, `setMode('write' \| 'markdown')` | Inspect or switch between visual editing and editable Markdown. Returning from edited source starts a new visual history. |
+| `execute(command)` | Use the current or last active selection. The argument is typed as `Command`. |
+| `insertFormula(latex, display = false)` | Insert directly or replace the selection. Pass `true` for display math. |
+| `focus()` | Focus the active editing surface. |
+| `root`, `content` | Access the editor wrapper and visual editing element. |
+| `destroy()` | Detach the editor, dispose of Forma, release history and remove document listeners. Call on unmount. |
+
+Constructor options also include `toolbar: false`, `label`, `placeholder`, and `resolveImage(url)` for mapping stored image URLs to display URLs. The wrapper emits a bubbling `markdown-change` event with `detail.value`. The default theme uses sans-serif body text and ruled serif headings. Override `--fo-text`, `--fo-size`, `--fo-heading` and `--fo-ui` on `.fo-editor` to customize the typography. The main color variables are `--fo-ink`, `--fo-paper`, `--fo-accent`, `--fo-line` and `--fo-rule`.
+
+## Custom atomic blocks
+
+Register a `BlockExtension` for each kind of standalone marker. For example, this editor displays two field labels with an editable paragraph between them and another after the last label.
+
+```ts
+const editor = new MarkdownEditor(host, {
+  value: '<!-- idea -->\n<!-- proof -->',
+  blocks: [{
+    match: /^<!-- (\w+) -->$/,
+    render(match) {
+      const label = document.createElement('div')
+      label.className = 'field-label'
+      label.textContent = match[1]
+      return label
+    },
+    editable: false,
+    deletable: false,
+  }],
+})
+```
+
+Folio uses the first expression that matches a whole, nonblank, top-level line. It checks loaded Markdown, pasted Markdown, and plain paragraphs as you type. Code blocks and math keep their contents. A renderer receives the regular expression match, including capture groups, and should return a fresh element each time. Undo and redo can call it again. Use `textContent` for untrusted text.
+
+Blocks are atomic in Write mode, so `editable: false` is implicit. By default, Backspace and Delete can remove a block as a unit. Set `deletable: false` to reject edits that remove it, including replacements across a selection. Cutting a selection containing a protected block copies the Markdown and leaves the selection intact.
+
+Serialization and copying use the original marker line, including spaces. Folio normalizes the blank lines between blocks. Switch to Markdown mode to edit or remove any marker directly.
+
+## Commands and input
+
+Block buttons and backslash commands toggle the current line. With a selection, they format every line it touches. Apply the same style again to return to paragraphs. For example, type `\h2` in the middle of a paragraph to make it a heading without moving the caret. Inline styles like `\bold` apply to the selection or to what you type next.
+
+| Action | Command names | Keys or typing |
+| --- | --- | --- |
+| Choose a command | Type `\` in text or over a selection | Filter by name, arrows to move, Enter, Tab or Space to choose, Escape to close |
+| Paragraph and headings | `paragraph`, `h1` through `h6` | One to six # characters then Space |
+| Inline styles | `bold`, `italic`, `strike`, `code` | Mod+B, Mod+I, Mod+Shift+X, Mod+E |
+| Link | `link` | Mod+K or click a link. Enter applies the popup, Escape cancels. |
+| Lists | `bulletList`, `orderedList` | `-` or `1.` then Space |
+| Other blocks | `quote`, `codeBlock`, `divider` | `>`, three backticks or `---` then Space |
+| Table | `table` | Insert a table or open its menu from a cell |
+| Math | `inline-math`, `math-container` | Mod+M or Mod+Shift+M, or use the Formula menu |
+| History | `undo`, `redo` | Mod+Z, Mod+Shift+Z |
+
+Mod is Control or Command. Some systems reserve Command+M for minimizing a window. Use Control+M or the menu there. Complete paired Markdown delimiters to format text while typing. Use Alt+Enter to exit a code block. Press Backspace or Delete in an empty list item, quote, heading or code block to turn it into an empty paragraph in place.
+
+## Editing tables
+
+Type `\table` and press Enter to insert three columns with a header and two body rows. You can also paste a GitHub Flavored Markdown table. Cells support inline formatting, links and inline math. Set column alignment in the Markdown separator row with `:---`, `:---:` or `---:`.
+
+- Tab and Shift+Tab move between cells. Enter moves down and Shift+Enter moves up. Moving forward past the last row adds a row.
+- Escape or Alt+Enter moves to the text after the table.
+- Type `\` in a cell to see table actions first, or choose `\table` to show only those actions. Use the arrow keys and Enter to choose a command.
+
+| Command | Action |
+| --- | --- |
+| `\addRow`, `\addRowAbove` | Insert below the current row or above a body row |
+| `\addColumn`, `\addColumnLeft` | Insert to the right or left |
+| `\deleteRow`, `\deleteColumn` | Remove the current body row or column |
+| `\deleteTable` | Replace the table with an empty paragraph |
+
+The header is required for Markdown tables. Removing the last column removes the table. Undo restores the table and caret. Pass command names without the backslash to `execute()`.
+
+## Editing formulas in place
+
+Inline fractions use Forma’s compact sizing by default. Set `inlineFractions: 'full'` in the editor options to give numerators and denominators the same font size as in display math. This setting applies while reading and editing. It preserves the Markdown and respects explicit `\tfrac` and `\dfrac` sizes.
+
+- Type `$` or `\inline-math` to start inline math. Type `$` again after the expression to continue writing. For a display formula use `\math-container` or two consecutive dollar signs. Type `\$` in prose for a literal dollar sign.
+- Select text and press `\` to filter commands without editing the document. Choose a command to apply it to the selection or press Escape to keep the text selected. The formula commands use the selected text as their initial expression.
+- LaTeX suggestions such as `\frac` and `\sqrt` appear only inside a formula. The original `formula` and `displayFormula` names remain available through `execute()` for existing applications.
+- Click a formula or use Left or Right Arrow at its edge. Forma places the caret in the expression. The formatting toolbar stays in place. To edit the LaTeX source or change the dollar delimiters, switch to Markdown mode.
+- Use `\` for symbol search, Tab and Shift+Tab for slots, and arrow keys for navigation. At the outer level, Enter, Escape, Tab or crossing an edge returns to the document. You can also click back into prose.
+- Changes update Markdown as you type. While the field is active, undo and redo operate within Forma. After you leave, document undo restores the formula as it was before the editing session. Leaving an untouched empty field discards it.
+
+## Scope
+
+Folio targets short and medium notes in modern desktop Chrome. It uses browser content editing and native formatting commands, with a separate visual undo history of up to 80 DOM snapshots. Test mobile input, IMEs and other browsers in your application. The library does not persist or upload documents.
+
+The Markdown subset includes headings, lists, emphasis, strikethrough, links, images, quotes, rules, code, tables and dollar-delimited math. Rich edits normalize Markdown, including spacing, delimiters and reference links. Tasks and arbitrary HTML have no dedicated editing support. HTML is treated as text. Pasting uses plain text parsed as Markdown. Remote Markdown images can load from their original URLs unless a resolver replaces them. Formula support follows Forma’s LaTeX subset. Expressions that fail to render retain their source.

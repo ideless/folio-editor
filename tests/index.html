@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Folio browser checks</title>
+    <style>
+      body {
+        font: 16px system-ui;
+        margin: 24px;
+      }
+      #stage {
+        border: 1px solid #ccc;
+        width: 390px;
+      }
+      .fail {
+        color: #c43;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Folio browser checks</h1>
+    <div id="report"></div>
+    <h2 id="summary">Running</h2>
+    <div id="stage"></div>
+    <script type="module" src="./checks.js"></script>
+  </body>
+</html>

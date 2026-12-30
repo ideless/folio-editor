@@ -1,0 +1,796 @@
+import { test, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { MarkdownEditor } from '../dist/index.js'
+import { parse, serialize } from '../dist/markdown.js'
+import { select } from '../dist/editing.js'
+
+const { window } = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true })
+for (const k of [
+  'window',
+  'document',
+  'Node',
+  'Element',
+  'HTMLElement',
+  'HTMLButtonElement',
+  'DocumentFragment',
+  'DOMRect',
+  'AbortController',
+  'CustomEvent',
+  'getComputedStyle',
+  'innerHeight',
+  'innerWidth',
+])
+  globalThis[k] = window[k]
+// jsdom does not provide MathMLElement.dataset, geometry or Forma's modal dialog behavior.
+Object.defineProperty(window.Element.prototype, 'dataset', {
+  get() {
+    return (this._attrs ??= {})
+  },
+})
+Object.defineProperty(window.Element.prototype, 'style', {
+  get() {
+    return (this._style ??= document.createElement('span').style)
+  },
+})
+document.fonts = new window.EventTarget()
+globalThis.getComputedStyle = () => ({ fontSize: '32px' })
+globalThis.ResizeObserver = class {
+  observe() {}
+  disconnect() {}
+}
+window.HTMLDialogElement.prototype.close = function () {
+  this.open = false
+}
+window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true
+}
+window.HTMLElement.prototype.getAnimations = () => []
+window.Range.prototype.getBoundingClientRect = () => new window.DOMRect()
+document.queryCommandState = () => false
+
+let editor
+function mount(value, opts = {}) {
+  editor = new MarkdownEditor(document.body, { value, ...opts })
+  return editor.content
+}
+const $ = (s) => document.querySelector(s)
+afterEach(() => {
+  editor?.destroy()
+  editor = undefined
+  window.getSelection().removeAllRanges()
+})
+
+test('round trips formatted text, lists, code, links, images, quotes, and both forms of math', () => {
+  const value = [
+    '# Sample',
+    'A *line* of **text** with ~~strike~~ and `code`.',
+    '- aa\n- bb',
+    '3. one\n4. two',
+    '> Alpha $x^2$',
+    '$$\n\\frac{1}{2}\n$$',
+    '[example](https://example.com)\n![picture](x.jpg)',
+    '```js\nx < 10\n```',
+    '---',
+  ].join('\n\n')
+  const dom = parse(value)
+  assert.equal(dom.querySelectorAll('math').length, 2)
+  assert.equal(serialize(dom), value)
+  assert.equal(serialize(parse('$$a+b$$')), '$$\na+b\n$$')
+})
+test('literal HTML and dangerous protocols stay inert', () => {
+  const dom = parse('<script>bad()</script>\n\n[x](javascript:alert) ![y](data:text/html,boo)')
+  assert.equal(dom.querySelector('script,[href],[src]'), null)
+  assert.match(dom.textContent, /script/)
+})
+
+const fields = {
+  match: /^ *<!-- (\w+) --> *$/g,
+  render(match) {
+    const el = document.createElement('section')
+    el.className = 'field-label'
+    el.textContent = match[1].toUpperCase()
+    el.onclick = () => el.classList.add('clicked')
+    return el
+  },
+  editable: false,
+  deletable: false,
+}
+
+test('custom blocks preserve source, empty sections and references across prose edits', () => {
+  const content = mount('[a][id]\r\n<!-- first -->\r\n  <!-- second -->  \r\n[id]: /ref', {
+    blocks: [fields],
+  })
+  assert.equal($('a').getAttribute('href'), '/ref')
+  const labels = content.querySelectorAll('.field-label')
+  assert.deepEqual(
+    Array.from(labels, (el) => el.textContent),
+    ['FIRST', 'SECOND'],
+  )
+  for (const label of labels) {
+    assert.equal(label.getAttribute('contenteditable'), 'false')
+    assert.equal(label.nextSibling.outerHTML, '<p><br></p>')
+  }
+  labels[0].nextSibling.textContent = 'body'
+  content.dispatchEvent(new window.Event('input'))
+  assert.equal(editor.value, '[a](/ref)\n\n<!-- first -->\n\nbody\n\n  <!-- second -->  ')
+  editor.setMode('markdown')
+  assert.equal($('textarea').value, editor.value)
+  $('textarea').value = '<!-- changed -->\n\nnew'
+  $('textarea').dispatchEvent(new window.Event('input'))
+  editor.setMode('write')
+  assert.equal($('.field-label').textContent, 'CHANGED')
+  assert.equal($('p').textContent, 'new')
+})
+
+test('only standalone extension lines outside code and math become blocks', () => {
+  const value = [
+    'inline <!-- prose --> and `<!-- literal -->`',
+    '~~~html\n<!-- code -->\n~~~',
+    '    <!-- indented -->',
+    '$$\n<!-- math -->\n$$',
+    '$a\n:::inside\nb$',
+    '$x\n<!-- inline -->\ny$',
+    'text\n:::outside\nend',
+    '<!-- yes -->',
+  ].join('\n\n')
+  const content = mount(value, { blocks: [fields, { ...fields, match: /:::(\w+)/ }] })
+  assert.deepEqual(
+    Array.from(content.querySelectorAll('section'), (el) => el.textContent),
+    ['OUTSIDE', 'YES'],
+  )
+  assert.equal($('code').textContent, '<!-- literal -->')
+  assert.equal($('pre').textContent, '<!-- code -->')
+  assert.equal($('div.fo-math').dataset.latex, '<!-- math -->')
+  assert.equal($('span.fo-math').dataset.latex, 'a\n:::inside\nb')
+  assert.equal(content.querySelectorAll('span.fo-math')[1].dataset.latex, 'x\n<!-- inline -->\ny')
+  assert.equal(serialize(parse('<!-- yes -->')), '\\<!-- yes -->')
+})
+
+test('protected blocks guard selections, commands, native replacement ranges and cut', () => {
+  const value = 'one\n\n<!-- field -->\n\ntwo'
+  const content = mount(value, { blocks: [fields] })
+  select(content)
+  const before = (inputType, targets) => {
+    const e = new window.InputEvent('beforeinput', { inputType, cancelable: true })
+    if (targets) e.getTargetRanges = () => targets
+    assert.equal(content.dispatchEvent(e), false)
+  }
+  before('insertText')
+  before('deleteContentBackward')
+  before('deleteByCut')
+  editor.execute('code')
+  editor.execute('inline-math')
+  editor.insertFormula('x')
+  let copied
+  for (const name of ['paste', 'copy', 'cut']) {
+    const event = new window.Event(name, { cancelable: true })
+    event.clipboardData = { getData: () => 'replace', setData: (_, value) => (copied = value) }
+    assert.equal(content.dispatchEvent(event), false)
+    assert.equal(editor.value, value)
+    if (name !== 'paste') assert.equal(copied, value)
+  }
+  const target = window.getSelection().getRangeAt(0).cloneRange()
+  select(content.firstChild, 'start')
+  before('insertReplacementText', [target])
+  select(content.firstChild, 'end')
+  before('deleteContentForward')
+  select(content.lastChild, 'start')
+  before('deleteContentBackward')
+  // Simulate a browser edit delivered without a cancellable beforeinput.
+  content.replaceChildren('replacement')
+  content.dispatchEvent(new window.InputEvent('input', { inputType: 'insertCompositionText' }))
+  assert.equal(editor.value, value)
+  assert.equal(serialize(content), value)
+  assert.equal($('.field-label').textContent, 'FIELD')
+})
+
+test('pasted deletable blocks support atomic deletion, history and live renderers', () => {
+  const content = mount('', { blocks: [{ ...fields, deletable: true }] })
+  select($('p'), 'start')
+  const paste = new window.Event('paste', { cancelable: true })
+  paste.clipboardData = { getData: () => '<!-- one -->\n<!-- two -->' }
+  content.dispatchEvent(paste)
+  assert.equal(editor.value, '<!-- one -->\n\n<!-- two -->')
+  assert.equal(content.children.length, 4)
+  select(content.lastChild, 'start')
+  press(content, 'Backspace')
+  assert.equal(editor.value, '<!-- one -->')
+  editor.execute('undo')
+  assert.equal(editor.value, '<!-- one -->\n\n<!-- two -->')
+  $('.field-label').click()
+  assert.ok($('.field-label').classList.contains('clicked'))
+  editor.execute('redo')
+  assert.equal(editor.value, '<!-- one -->')
+  select($('.field-label'))
+  const cut = new window.Event('cut', { cancelable: true })
+  let clipboard
+  cut.clipboardData = { setData: (_, text) => (clipboard = text) }
+  content.dispatchEvent(cut)
+  assert.equal(clipboard, '<!-- one -->')
+  assert.equal(editor.value, '')
+  editor.execute('undo')
+  assert.equal(editor.value, '<!-- one -->')
+})
+test('source changes, silent external setter and lifecycle', () => {
+  const changes = []
+  mount('Start', { onChange: (md) => changes.push(md) })
+  editor.value = 'New'
+  editor.setMode('markdown')
+  const el = $('textarea')
+  assert.equal(el.value, 'New')
+  el.value = '# Heading\n\n$y$'
+  el.dispatchEvent(new window.Event('input'))
+  editor.setMode('write')
+  assert.equal($('h1').textContent, 'Heading')
+  assert.equal($('span.fo-math').dataset.latex, 'y')
+  assert.deepEqual(changes, [el.value])
+  editor.destroy()
+  assert.equal($('.fo-editor'), null)
+})
+test('inline command, selection, undo, and redo', () => {
+  mount('abc')
+  select($('p'))
+  editor.execute('code')
+  assert.equal(editor.value, '`abc`')
+  editor.execute('undo')
+  assert.equal(editor.value, 'abc')
+  assert.equal(window.getSelection().toString(), 'abc')
+  editor.execute('redo')
+  assert.equal(editor.value, '`abc`')
+})
+test('direct inline and display insertion at a caret and full document undo', () => {
+  mount('left right')
+  window.getSelection().collapse($('p').firstChild, 4)
+  editor.insertFormula('x')
+  assert.equal(editor.value, 'left$x$ right')
+  editor.insertFormula('a+b', true)
+  assert.match(editor.value, /^left\$x\$\n\n\$\$\na\+b\n\$\$\n\n/)
+  assert.equal($('p:last-child').textContent, ' right')
+  editor.execute('undo')
+  editor.execute('undo')
+  assert.equal(editor.value, 'left right')
+})
+function typeMath(text) {
+  const input = $('.fm-keyboard')
+  input.value = text
+  input.dispatchEvent(
+    new window.InputEvent('input', { data: text, inputType: 'insertText', bubbles: true }),
+  )
+}
+function press(target, key) {
+  target.dispatchEvent(
+    new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+  )
+}
+test('Forma lives inside the formula and updates Markdown without an apply step', () => {
+  const changes = []
+  mount('Before $x$ after', { onChange: (md) => changes.push(md) })
+  $('span.fo-math').click()
+  assert.ok($('.fo-content span.fo-math .fm-field'))
+  assert.equal(document.activeElement, $('.fm-keyboard'))
+  assert.ok($('.fo-link-popup').hidden)
+  assert.equal($('.fo-math-tools, .fm-bar, .fo-latex'), null)
+  assert.equal($('.fo-tools').hidden, false)
+  typeMath('y')
+  assert.equal(editor.value, 'Before $xy$ after')
+  assert.equal(changes.at(-1), editor.value)
+  editor.setMode('markdown')
+  assert.equal($('.fo-source').value, editor.value)
+  assert.ok(!$('.fm-input'))
+  editor.setMode('write')
+  editor.execute('undo')
+  assert.equal(editor.value, 'Before $x$ after')
+  editor.execute('redo')
+  assert.ok(!$('.fm-input'))
+  assert.equal(editor.value, 'Before $xy$ after')
+})
+test('inline fraction sizing stays consistent during editing and leaves Markdown intact', async () => {
+  const source = 'A $\\frac{1}{2}$ and $\\tfrac{3}{4}$\n\n$$\n\\frac{5}{6}\n$$'
+  const styles = () =>
+    Array.from(document.querySelectorAll('mfrac > mrow:first-child'), (row) =>
+      row.getAttribute('data-math-style'),
+    )
+  mount(source)
+  assert.deepEqual(styles(), ['script', 'script', 'text'])
+  editor.destroy()
+  mount(source, { inlineFractions: 'full' })
+  const expected = ['text', 'script', 'text']
+  assert.deepEqual(styles(), expected)
+  $('span.fo-math').click()
+  assert.deepEqual(styles(), expected)
+  press($('.fm-keyboard'), 'Enter')
+  await Promise.resolve()
+  assert.ok(!$('.fo-live'))
+  assert.deepEqual(styles(), expected)
+  assert.equal(editor.value, source)
+})
+test('invalid formulas still offer inline LaTeX repair', () => {
+  mount('Before $x}$ after')
+  $('.fo-invalid').click()
+  const source = $('.fo-live .fo-latex')
+  assert.equal(document.activeElement, source)
+  source.value = '\\frac{a}{b}'
+  source.dispatchEvent(new window.Event('input'))
+  assert.ok($('.fm-field mfrac'))
+  assert.equal(editor.value, 'Before $\\frac{a}{b}$ after')
+  press(source, 'Enter')
+  assert.equal(document.activeElement, $('.fm-keyboard'))
+  assert.equal($('.fo-latex'), null)
+})
+function command(text) {
+  const content = mount('')
+  const p = $('p')
+  p.textContent = text
+  select(p.firstChild, 'end')
+  content.dispatchEvent(new window.Event('input'))
+  return content
+}
+test('backward deletion exits only an empty quote, including without keydown', () => {
+  const content = mount('Before\n\n>\n\nAfter')
+  function backspace() {
+    return content.dispatchEvent(
+      new window.InputEvent('beforeinput', {
+        inputType: 'deleteContentBackward',
+        cancelable: true,
+        bubbles: true,
+      }),
+    )
+  }
+  select($('blockquote'), 'start')
+  assert.equal(backspace(), false)
+  assert.equal(content.innerHTML, '<p>Before</p><p><br></p><p>After</p>')
+  assert.equal(window.getSelection().anchorNode, content.children[1])
+  for (const value of ['> text', '> ![image](x.png)', '> $x$']) {
+    editor.value = value
+    select($('blockquote p'), 'start')
+    assert.equal(backspace(), true)
+    assert.equal(editor.value, value)
+  }
+})
+test('backslash opens commands in prose, slash remains literal', async () => {
+  command('Try /math')
+  assert.ok($('.fo-popover').hidden)
+  editor.destroy()
+  const content = command('Try \\inline-math')
+  assert.ok(!$('.fo-popover').hidden)
+  press(content, 'Enter')
+  assert.ok($('.fo-live'))
+  typeMath('x')
+  assert.equal(editor.value, 'Try $x$')
+  press($('.fm-keyboard'), 'Enter')
+  await Promise.resolve()
+  assert.ok(!$('.fo-live'))
+  assert.equal(editor.value, 'Try $x$')
+})
+test('a typed block command preserves inline formatting and the caret in the same line', () => {
+  const value = 'A **word** here\n\nAfter'
+  const content = mount(value)
+  const text = $('strong').firstChild
+  text.insertData(2, '\\h2')
+  window.getSelection().collapse(text, 5)
+  content.dispatchEvent(new window.Event('input'))
+  $('.fo-popover [aria-label="Heading 2"]').click()
+  assert.equal(content.firstChild.outerHTML, '<h2>A <strong>word</strong> here</h2>')
+  assert.equal(content.children.length, 2)
+  assert.equal(window.getSelection().anchorNode, $('strong').firstChild)
+  assert.equal(window.getSelection().anchorOffset, 2)
+  assert.equal(content.lastChild.textContent, 'After')
+  editor.execute('undo')
+  assert.equal(editor.value, value)
+  assert.equal(window.getSelection().anchorNode, $('strong').firstChild)
+  assert.equal(window.getSelection().anchorOffset, 2)
+})
+test('LaTeX suggestions appear only in Forma', () => {
+  const content = command('Try \\frac')
+  assert.ok($('.fo-popover').hidden)
+  assert.equal($('.fo-popover button'), null)
+  assert.equal($('.fm-input'), null)
+  editor.value = 'Try'
+  $('p').firstChild.appendData(' ')
+  select($('p').lastChild, 'end')
+  press(content, '$')
+  typeMath('\\frac')
+  assert.ok($('.fm-searching'))
+  press($('.fm-keyboard'), 'Enter')
+  assert.ok($('.fo-live mfrac'))
+  typeMath('a')
+  press($('.fm-keyboard'), 'Tab')
+  typeMath('b')
+  assert.equal(editor.value, 'Try $\\frac{a}{b}$')
+  typeMath('\\sqrt')
+  assert.ok($('.fm-searching'))
+  assert.ok($('.fo-popover').hidden)
+  press($('.fm-keyboard'), 'Enter')
+  typeMath('y')
+  assert.equal(editor.value, 'Try $\\frac{a}{b\\sqrt{y}}$')
+})
+test('arrows cross formula boundaries and leave document undo untouched on a visit', async () => {
+  const content = mount('a$x$b')
+  window.getSelection().collapse($('p').firstChild, 1)
+  press(content, 'ArrowRight')
+  assert.ok($('.fo-live'))
+  press($('.fm-keyboard'), 'ArrowLeft')
+  await Promise.resolve()
+  assert.equal($('.fo-live'), null)
+  assert.equal(window.getSelection().anchorNode, $('p'))
+  assert.equal(window.getSelection().anchorOffset, 1)
+  assert.ok($('.fo-tools [data-command=undo]').disabled)
+  window.getSelection().collapse($('p').lastChild, 0)
+  press(content, 'ArrowLeft')
+  typeMath('y')
+  assert.equal(editor.value, 'a$xy$b')
+  press($('.fm-keyboard'), 'ArrowRight')
+  await Promise.resolve()
+  assert.equal(window.getSelection().anchorOffset, 2)
+})
+test('live formulas ignore outer paste logic and dispose on value replacement', () => {
+  mount('$$x$$')
+  $('.fo-math').click()
+  const paste = new window.Event('paste', { cancelable: true, bubbles: true })
+  paste.clipboardData = { getData: () => '\\sqrt{a}' }
+  $('.fm-keyboard').dispatchEvent(paste)
+  assert.equal(editor.value, '$$\nx\\sqrt{a}\n$$')
+  editor.value = 'done'
+  assert.equal($('.fm-input'), null)
+  assert.equal($('.fo-math-tools'), null)
+  assert.equal($('.fo-tools').hidden, false)
+  assert.equal(editor.content.textContent, 'done')
+})
+test('relative links and undo', () => {
+  mount('Read more')
+  select($('p'))
+  editor.execute('link')
+  $('.fo-link-popup [aria-label=URL]').value = '/details'
+  $('[aria-label=Apply]').click()
+  assert.equal(editor.value, '[Read more](/details)')
+  editor.execute('undo')
+  assert.equal(editor.value, 'Read more')
+})
+test('closing Markdown markers converts only the last run, with undo', () => {
+  for (const [value, selector] of [
+    ['Hi **there**', 'strong'],
+    ['Try *em*', 'em'],
+    ['Hi ~~you~~', 's'],
+    ['Use `x`', 'code'],
+    ['So $a^2$', 'span.fo-math msup'],
+    ['$$y$$', 'div.fo-math'],
+  ]) {
+    const content = mount('')
+    const p = $('p')
+    p.textContent = value
+    select(p.firstChild, 'end')
+    content.dispatchEvent(
+      new window.InputEvent('input', { inputType: 'insertText', data: value.at(-1) }),
+    )
+    assert.ok($(selector), value)
+    editor.execute('undo')
+    assert.equal(content.textContent, value)
+    editor.destroy()
+  }
+})
+test('pasting Markdown keeps styles without accepting HTML', () => {
+  const content = mount('left right')
+  window.getSelection().collapse($('p').firstChild, 4)
+  const paste = new window.Event('paste', { cancelable: true })
+  paste.clipboardData = { getData: () => '**bold** $y$' }
+  content.dispatchEvent(paste)
+  assert.ok(paste.defaultPrevented)
+  assert.equal($('strong').textContent, 'bold')
+  assert.equal($('.fo-math').dataset.latex, 'y')
+  assert.equal($('p').textContent, 'leftbold y right')
+})
+test('insert into an unfocused empty editor without a leading hard break', () => {
+  mount('')
+  editor.insertFormula('a')
+  assert.equal(editor.value, '$a$')
+})
+test('a second dollar opens display math without showing math controls', () => {
+  const content = mount('')
+  press(content, '$')
+  press($('.fm-keyboard'), '$')
+  assert.ok($('div.fo-live'))
+  assert.equal($('.fo-math-tools, .fm-bar, .fo-latex'), null)
+  assert.equal($('.fo-tools').hidden, false)
+  typeMath('x')
+  assert.equal(editor.value, '$$\nx\n$$')
+})
+test('remove formula and undo', async () => {
+  mount('a$x$b')
+  $('.fo-math').click()
+  press($('.fm-keyboard'), 'Backspace')
+  press($('.fm-keyboard'), 'Backspace')
+  await Promise.resolve()
+  assert.equal(editor.value, 'ab')
+  editor.execute('undo')
+  assert.equal(editor.value, 'a$x$b')
+})
+test('clipboard carries LaTeX instead of flattened math glyphs', () => {
+  const content = mount('Example $a^2$')
+  select($('p'))
+  let text
+  const copy = new window.Event('copy', { cancelable: true })
+  copy.clipboardData = {
+    setData: (type, value) => {
+      if (type === 'text/plain') text = value
+    },
+  }
+  content.dispatchEvent(copy)
+  assert.equal(text, 'Example $a^2$')
+})
+test('leaving an empty block draft restores the original paragraph and caret', async () => {
+  const content = mount('ab')
+  window.getSelection().collapse($('p').firstChild, 1)
+  editor.execute('displayFormula')
+  assert.ok($('div.fo-live'))
+  press($('.fm-keyboard'), 'Escape')
+  await Promise.resolve()
+  assert.equal(content.innerHTML, '<p>ab</p>')
+  assert.equal(window.getSelection().anchorNode, $('p').firstChild)
+  assert.equal(window.getSelection().anchorOffset, 1)
+  assert.equal(editor.value, 'ab')
+})
+test('math-container inserts a block and the command list has no LaTeX symbols', () => {
+  const content = command('\\')
+  const menu = $('.fo-popover')
+  assert.deepEqual(
+    [...menu.querySelectorAll('button')].slice(0, 2).map((b) => b.textContent),
+    ['Inline math', 'Math container'],
+  )
+  assert.doesNotMatch(menu.textContent, /\\inline-math|\\math-container/)
+  assert.doesNotMatch(menu.textContent, /\\frac|\\sqrt|\\sum|\\alpha|LaTeX/)
+  $('p').textContent = '\\math-container'
+  select($('p').firstChild, 'end')
+  content.dispatchEvent(new window.Event('input'))
+  assert.equal(menu.querySelectorAll('button').length, 1)
+  press(content, ' ')
+  assert.ok($('div.fo-live'))
+  typeMath('a')
+  assert.equal(editor.value, '$$\na\n$$')
+})
+test('backslash preserves the selected text through filtering, no matches, and escape', () => {
+  const changes = []
+  const content = mount('Keep this', { onChange: (value) => changes.push(value) })
+  select($('p'))
+  for (const k of '\\frac') press(content, k)
+  assert.ok(!$('.fo-popover').hidden)
+  assert.ok($('.fo-no-match'))
+  assert.equal(window.getSelection().toString(), 'Keep this')
+  press(content, 'Escape')
+  assert.ok($('.fo-popover').hidden)
+  assert.equal(window.getSelection().toString(), 'Keep this')
+  assert.deepEqual(changes, [])
+  assert.equal(editor.value, 'Keep this')
+})
+test('selected text becomes the argument of a command, undo restores its selection', () => {
+  const content = mount('a test here')
+  window.getSelection().setBaseAndExtent($('p').firstChild, 2, $('p').firstChild, 6)
+  for (const k of '\\code') press(content, k)
+  assert.equal($('.fo-query').textContent, '\\code')
+  assert.equal(editor.value, 'a test here')
+  press(content, 'Enter')
+  assert.equal(editor.value, 'a `test` here')
+  editor.execute('undo')
+  assert.equal(window.getSelection().toString(), 'test')
+})
+test('clicking inline-math uses the preserved selection', () => {
+  const content = mount('x+y')
+  select($('p'))
+  press(content, '\\')
+  $('.fo-popover [aria-label="Inline math"]').click()
+  assert.equal(editor.value, '$x+y$')
+  assert.ok($('.fo-live'))
+})
+test('a dollar immediately starts math, another returns to prose, and double dollar creates a block', () => {
+  const content = mount('ab')
+  window.getSelection().collapse($('p').firstChild, 1)
+  press(content, '$')
+  assert.equal(document.activeElement, $('.fm-keyboard'))
+  assert.ok($('span.fo-live'))
+  assert.equal(editor.value, 'ab')
+  typeMath('x')
+  assert.equal(editor.value, 'a$x$b')
+  press($('.fm-keyboard'), '$')
+  assert.equal($('.fo-live'), null)
+  assert.equal(window.getSelection().anchorOffset, 2)
+  press(content, '$')
+  press($('.fm-keyboard'), '$')
+  assert.ok($('div.fo-live'))
+})
+test('beforeinput supports dollar and selected backslash without keydown, leaving code alone', () => {
+  const content = mount('x')
+  select($('p'))
+  function input(data) {
+    return content.dispatchEvent(
+      new window.InputEvent('beforeinput', {
+        inputType: 'insertText',
+        data,
+        cancelable: true,
+        bubbles: true,
+      }),
+    )
+  }
+  assert.equal(input('\\'), false)
+  assert.ok($('.fo-query'))
+  press(content, 'Escape')
+  assert.equal(input('$'), false)
+  assert.equal(editor.value, '$x$')
+  editor.value = '`a`'
+  select($('code').firstChild, 'end')
+  assert.equal(input('$'), true)
+  assert.ok(!$('.fo-live'))
+})
+
+test('block buttons and commands toggle the same caret line or selected lines', () => {
+  const root = mount('one\ntwo\nthree')
+  window.getSelection().collapse($('p').firstChild, 5)
+  $('[data-command=bulletList]').click()
+  assert.equal(editor.value, 'one\n\n- two\n\nthree')
+  editor.execute('bulletList')
+  assert.equal(editor.value, 'one\n\ntwo\n\nthree')
+  const [a, b] = root.children
+  window.getSelection().setBaseAndExtent(a.firstChild, 1, b.firstChild, 2)
+  for (const key of '\\orderedList') press(root, key)
+  press(root, 'Enter')
+  assert.equal(editor.value, '1. one\n2. two\n\nthree')
+  assert.equal(window.getSelection().toString(), 'netw')
+  $('[data-command=orderedList]').click()
+  assert.equal(editor.value, 'one\n\ntwo\n\nthree')
+  editor.execute('quote')
+  assert.equal(editor.value, '> one\n>\n> two\n\nthree')
+  editor.execute('quote')
+  assert.equal(editor.value, 'one\n\ntwo\n\nthree')
+})
+
+test('toggling a middle item preserves the surrounding numbered lists', () => {
+  mount('3. first\n4. middle\n5. last')
+  select($('li:nth-child(2)').firstChild, 'end')
+  editor.execute('orderedList')
+  assert.equal(editor.value, '3. first\n\nmiddle\n\n5. last')
+  editor.execute('orderedList')
+  assert.equal(editor.value, '3. first\n4. middle\n5. last')
+  editor.execute('undo')
+  assert.equal(editor.value, '3. first\n\nmiddle\n\n5. last')
+})
+
+test('link popup validates, cancels, edits and removes links', () => {
+  mount('[Read](/more)')
+  $('a').click()
+  const url = $('[aria-label=URL]')
+  assert.equal(document.activeElement, url)
+  url.value = 'javascript:alert(1)'
+  press(url, 'Enter')
+  assert.ok($('.fo-error').textContent)
+  press(url, 'Escape')
+  assert.equal(editor.value, '[Read](/more)')
+  assert.equal(window.getSelection().toString(), 'Read')
+  $('a').click()
+  $('[aria-label=URL]').value = '/elsewhere'
+  press($('[aria-label=URL]'), 'Enter')
+  assert.equal(editor.value, '[Read](/elsewhere)')
+  $('a').click()
+  $('[aria-label="Remove link"]').click()
+  assert.equal(editor.value, 'Read')
+})
+
+test('GFM tables preserve alignment, escaped pipes, formatting and inline math', () => {
+  const dom = parse(
+    '| **A** | B | C |\n| :--- | :---: | ---: |\n| a\\|b | [c](/url) | $x$ |\n| d |',
+  )
+  const table = dom.querySelector('table')
+  assert.equal(table.rows.length, 3)
+  assert.equal(table.rows[2].cells.length, 3)
+  assert.deepEqual(
+    [...table.rows[0].cells].map((c) => c.style.textAlign),
+    ['left', 'center', 'right'],
+  )
+  const md = serialize(dom)
+  const again = parse(md)
+  assert.equal(again.querySelector('th strong').textContent, 'A')
+  assert.equal(again.querySelector('td').textContent, 'a|b')
+  assert.equal(again.querySelector('td a').getAttribute('href'), '/url')
+  assert.equal(again.querySelector('td .fo-math').dataset.latex, 'x')
+  assert.equal(serialize(again), md)
+})
+
+test('table insertion, navigation, resizing, exit and undo', () => {
+  const root = mount('')
+  editor.execute('table')
+  const table = $('table')
+  assert.equal(table.rows.length, 3)
+  const selected = () => window.getSelection().anchorNode
+  assert.equal(selected(), $('th'))
+  press(root, 'Tab')
+  assert.equal(selected(), table.rows[0].cells[1])
+  press(root, 'Enter')
+  assert.equal(selected(), table.rows[1].cells[1])
+  editor.execute('addColumn')
+  assert.equal(table.rows[0].cells.length, 4)
+  editor.execute('deleteColumn')
+  editor.execute('addRow')
+  assert.equal(table.rows.length, 4)
+  editor.execute('deleteRow')
+  select(table.rows[2].cells[2], 'start')
+  press(root, 'Tab')
+  assert.equal(selected(), table.rows[3].cells[0])
+  press(root, 'Escape')
+  assert.equal(selected(), table.nextElementSibling)
+  editor.execute('undo')
+  assert.equal($('table').rows.length, 3)
+  editor.execute('deleteTable')
+  assert.equal(editor.value, '')
+  editor.execute('undo')
+  assert.equal(parse(editor.value).querySelector('table').rows.length, 3)
+})
+
+test('beforeinput exits an empty list item without joining or renumbering its neighbors', () => {
+  const content = mount('')
+  for (const inputType of ['deleteContentBackward', 'deleteContentForward']) {
+    editor.value = '4. first\n5.\n6. last'
+    select($('li:nth-child(2)'), 'start')
+    const event = new window.InputEvent('beforeinput', { inputType, cancelable: true })
+    content.dispatchEvent(event)
+    assert.ok(event.defaultPrevented)
+    assert.equal(content.children.length, 3)
+    assert.equal(content.children[1].outerHTML, '<p><br></p>')
+    assert.equal(window.getSelection().anchorNode, content.children[1])
+    // The serializer can alternate "." and ")" to keep adjacent lists distinct.
+    const lists = parse(editor.value).querySelectorAll('ol')
+    assert.deepEqual(
+      Array.from(lists, (list) => [list.start, list.textContent]),
+      [
+        [4, 'first'],
+        [6, 'last'],
+      ],
+    )
+    editor.execute('undo')
+    assert.equal($('ol').children.length, 3)
+    assert.equal(window.getSelection().anchorNode, $('li:nth-child(2)'))
+  }
+})
+
+test('an empty formatted line takes precedence over deleting an adjacent custom block', () => {
+  const content = mount('<!-- idea -->\n\n#', { blocks: [{ ...fields, deletable: true }] })
+  select($('h1'), 'start')
+  press(content, 'Backspace')
+  assert.ok($('.field-label'))
+  assert.equal(content.lastElementChild.outerHTML, '<p><br></p>')
+  assert.equal(window.getSelection().anchorNode, content.lastElementChild)
+})
+
+test('deletion leaves selections, populated blocks and table cells to native editing', () => {
+  const content = mount('- **text**\n- ![alt](x.png)\n- $x$\n\n| A |\n| - |\n| |')
+  for (const line of content.querySelectorAll('li,td')) {
+    select(line, 'start')
+    const e = new window.KeyboardEvent('keydown', { key: 'Delete', cancelable: true })
+    content.dispatchEvent(e)
+    assert.ok(!e.defaultPrevented)
+  }
+  select($('strong'))
+  const e = new window.KeyboardEvent('keydown', { key: 'Backspace', cancelable: true })
+  content.dispatchEvent(e)
+  assert.ok(!e.defaultPrevented)
+})
+
+test('insert above or left, keep alignment, and undo full table deletion without a toolbar', () => {
+  mount('| A | B |\n| - | -: |\n| a | b |', { toolbar: false })
+  select($('td:last-child'), 'start')
+  editor.execute('addRowAbove')
+  assert.equal($('table').rows[2].textContent, 'ab')
+  assert.equal(window.getSelection().anchorNode, $('td:last-child'))
+  assert.equal($('td:last-child').style.textAlign, 'right')
+  editor.execute('addColumnLeft')
+  assert.deepEqual(
+    Array.from($('table').rows[0].cells, (c) => c.textContent),
+    ['A', '', 'B'],
+  )
+  assert.equal($('th:last-child').style.textAlign, 'right')
+  assert.equal(window.getSelection().anchorNode, $('td:nth-child(2)'))
+  const value = editor.value
+  editor.execute('deleteTable')
+  assert.equal(editor.value, '')
+  assert.equal(window.getSelection().anchorNode, $('p'))
+  editor.execute('undo')
+  assert.equal(editor.value, value)
+  assert.equal(window.getSelection().anchorNode, $('td:nth-child(2)'))
+})

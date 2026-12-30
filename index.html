@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Folio — Markdown editor</title>
+    <link rel="icon" href="./demo/globe.svg?inline" />
+  </head>
+  <body>
+    <header class="app-bar">
+      <div class="brand">
+        <button
+          id="menu"
+          aria-label="Toggle contents"
+          aria-controls="contents"
+          title="Contents"
+        ></button>
+        <img src="./demo/globe.svg?inline" width="54" height="54" alt="" />
+        <div>Folio<small>The Markdown Editor</small></div>
+      </div>
+      <form role="search" id="search">
+        <input
+          id="query"
+          type="search"
+          placeholder="Search document"
+          aria-label="Search document"
+          required
+        />
+        <button>Search</button>
+      </form>
+      <div class="actions">
+        <button aria-label="Keyboard shortcuts" id="shortcuts" title="Keyboard shortcuts">
+          <span>Shortcuts</span>
+        </button>
+        <button aria-label="Copy Markdown" id="copy" title="Copy Markdown">
+          <span>Copy Markdown</span>
+        </button>
+        <button aria-label="Export" id="download" title="Download Markdown">
+          <span>Export</span>
+        </button>
+      </div>
+    </header>
+    <div class="layout">
+      <nav id="contents" aria-label="Contents">
+        <div class="panel-heading">Contents <button id="hide-contents">hide</button></div>
+        <div id="sections"></div>
+      </nav>
+      <main>
+        <div class="document-bar">
+          <div class="files">
+            <button id="file" aria-haspopup="menu" aria-expanded="false">
+              <span id="name">Normal distribution.md</span>
+            </button>
+            <div class="file-list" role="menu" hidden>
+              <button role="menuitem" id="rename">Rename</button>
+              <button role="menuitem" id="new">New document</button>
+              <button role="menuitem" id="open">Open Markdown file</button>
+              <button role="menuitem" id="reset">Restore example</button>
+            </div>
+            <input
+              hidden
+              id="upload"
+              type="file"
+              accept=".md,.markdown,.txt,text/markdown,text/plain"
+            />
+          </div>
+          <div id="saved"><span>Saved locally</span></div>
+          <button
+            id="show-appearance"
+            aria-label="Appearance"
+            title="Appearance"
+            aria-controls="appearance"
+          ></button>
+        </div>
+        <div id="editor"></div>
+        <footer class="status">
+          <span id="stats"></span
+          ><span>Type <kbd>\</kbd> for commands or <kbd>$</kbd> for math</span>
+        </footer>
+      </main>
+      <aside id="appearance" aria-label="Appearance">
+        <div class="panel-heading">Appearance <button id="hide-appearance">hide</button></div>
+        <fieldset>
+          <legend>Text</legend>
+          <label><input type="radio" name="size" value="small" />Small</label>
+          <label><input type="radio" name="size" value="standard" checked />Standard</label>
+          <label><input type="radio" name="size" value="large" />Large</label>
+        </fieldset>
+        <fieldset>
+          <legend>Width</legend>
+          <label><input type="radio" name="width" value="standard" checked />Standard</label>
+          <label><input type="radio" name="width" value="wide" />Wide</label>
+        </fieldset>
+        <fieldset>
+          <legend>Color</legend>
+          <label><input type="radio" name="color" value="auto" />Automatic</label>
+          <label><input type="radio" name="color" value="light" checked />Light</label>
+          <label><input type="radio" name="color" value="dark" />Dark</label>
+        </fieldset>
+      </aside>
+    </div>
+    <dialog id="help">
+      <header>
+        <h2>Keyboard shortcuts</h2>
+        <button aria-label="Close shortcuts"></button>
+      </header>
+      <div id="keys"></div>
+      <p>
+        Select text and press <kbd>\</kbd> to apply a command. Use <kbd>$</kbd> for inline math or
+        <kbd>$$</kbd> for a block. Inside a formula, try <kbd>\frac</kbd> then Enter. Use Tab to
+        move between slots.
+      </p>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="./demo/main.ts"></script>
+  </body>
+</html>

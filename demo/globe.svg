@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="paper" cx=".34" cy=".28" r=".74">
+      <stop stop-color="#fff"/>
+      <stop offset=".56" stop-color="#e2e2e2"/>
+      <stop offset=".84" stop-color="#b2b2b2"/>
+      <stop offset="1" stop-color="#777"/>
+    </radialGradient>
+    <clipPath id="edge"><circle cx="32" cy="31" r="29"/></clipPath>
+  </defs>
+  <ellipse cx="32" cy="60" rx="17" ry="1.7" fill="#000" opacity=".12"/>
+  <circle cx="32" cy="31" r="29" fill="url(#paper)" stroke="#888" stroke-width=".55"/>
+  <g clip-path="url(#edge)" transform="rotate(-12 32 31)">
+    <g stroke="#777" stroke-width=".65" fill="none">
+      <path d="M3 26Q30 15 61 26M4 38Q32 45 61 38M9 14Q31 2 55 14M10 50Q32 61 54 50"/>
+      <path d="M31 2C19 13 18 46 31 60M34 2C46 15 46 47 34 60M26 2C4 13 4 50 26 60M38 2C60 13 60 50 38 60"/>
+    </g>
+    <g font-family="Times New Roman,serif" fill="#252525" text-anchor="middle">
+      <text x="32" y="37.5" font-size="19">F</text>
+      <text x="32" y="19" font-size="12">Ω</text>
+      <text x="32" y="52" font-size="13">文</text>
+      <text transform="translate(15.7 36) scale(.78 1)" font-size="15">Ж</text>
+      <text transform="translate(48.4 36) scale(.8 1)" font-size="15">א</text>
+      <text transform="translate(19 20) skewX(-20)" font-size="11">π</text>
+      <text transform="translate(45 20) skewX(20)" font-size="12">Å</text>
+      <text transform="translate(19 50) skewX(25)" font-size="12">λ</text>
+      <text transform="translate(46 49) skewX(-24)" font-size="11">あ</text>
+      <text transform="translate(6 35) scale(.5 1)" font-size="12">Σ</text>
+      <text transform="translate(58 35) scale(.5 1)" font-size="12">R</text>
+    </g>
+  </g>
+</svg>
