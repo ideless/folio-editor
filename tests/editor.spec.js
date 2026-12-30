@@ -697,6 +697,68 @@ test('Left and Right traverse text, empty cells and row boundaries in reading or
   await expectBlockCaret(table, 'before')
 })
 
+test('Up and Down keep the column and restore the caret across empty cells and table edges', async ({
+  page,
+}) => {
+  const content = await writeDocument(
+    page,
+    '| A | abcd | C |\n| - | - | - |\n| d | | f |\n| g | abcd | i |',
+  )
+  const table = content.locator('table')
+  await table.locator('th').nth(1).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowUp')
+  await expectBlockCaret(table, 'before')
+  for (const [row, offset] of [
+    [0, 2],
+    [1, 0],
+    [2, 2],
+  ]) {
+    await page.keyboard.press('ArrowDown')
+    expect(await tableCaret(table)).toEqual([row, 1, offset])
+  }
+  await page.keyboard.press('ArrowDown')
+  await expectBlockCaret(table)
+  await expect(table.locator('tr')).toHaveCount(3)
+  for (const [row, offset] of [
+    [2, 2],
+    [1, 0],
+    [0, 2],
+  ]) {
+    await page.keyboard.press('ArrowUp')
+    expect(await tableCaret(table)).toEqual([row, 1, offset])
+  }
+})
+
+test('vertical arrows traverse wrapped lines before changing rows', async ({ page }) => {
+  const content = await writeDocument(
+    page,
+    '| A | B |\n| - | - |\n| x | one two three four five |\n| y | z |',
+  )
+  const table = content.locator('table')
+  await table.evaluate((el) => {
+    el.style.font = '16px/1.5 monospace'
+    el.style.width = '32ch'
+  })
+  await table.locator('th').last().click()
+  await page.keyboard.press('Home')
+  expect(await tableCaret(table)).toEqual([0, 1, 0])
+  await page.keyboard.press('ArrowDown')
+  expect(await tableCaret(table)).toEqual([1, 1, 0])
+  await page.keyboard.press('ArrowDown')
+  const secondLine = await tableCaret(table)
+  expect(secondLine).toEqual([1, 1, expect.any(Number)])
+  expect(secondLine[2]).toBeGreaterThan(0)
+  await page.keyboard.press('ArrowDown')
+  expect(await tableCaret(table)).toEqual([2, 1, 0])
+  await page.keyboard.press('ArrowUp')
+  expect(await tableCaret(table)).toEqual(secondLine)
+  await page.keyboard.press('ArrowUp')
+  expect(await tableCaret(table)).toEqual([1, 1, 0])
+})
+
 test('the table caret supports re-entry, replacement, undo and typing', async ({ page }) => {
   const content = await writeDocument(page, 'Before\n\n| A | B |\n| - | - |\n| c | end |\n\nAfter')
   const table = content.locator('table')

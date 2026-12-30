@@ -1,4 +1,13 @@
-import { after, atTextEdge, blockEdge, closest, select, setRange, textEdge } from './editing.js'
+import {
+  after,
+  atTextEdge,
+  blockBoundary,
+  blockEdge,
+  closest,
+  select,
+  setRange,
+  textEdge,
+} from './editing.js'
 import { addTableRow, emptyParagraph } from './markdown.js'
 import type { Command } from './ui.js'
 
@@ -66,29 +75,72 @@ function adjacentCell(cell: HTMLTableCellElement, backwards: boolean, vertical: 
   )
 }
 
-export function navigateTable(
+function moveByLine(
   cell: HTMLTableCellElement,
+  next: HTMLTableCellElement | undefined,
+  up: boolean,
+) {
+  const selection = window.getSelection()!
+  if (!selection.modify || !cell.contains(selection.focusNode)) return
+  const direction = up ? 'backward' : 'forward'
+  const row = cell.parentElement as HTMLTableRowElement
+
+  // Native line movement handles wrapping and remembers the preferred x position
+  // through short or empty cells. Some browsers visit cells in reading order,
+  // so skip intervening cells as paragraphs until we reach the same column.
+  for (let i = 0; i < row.cells.length; i++) {
+    const { focusNode, focusOffset } = selection
+    selection.modify('move', direction, i === 0 ? 'line' : 'paragraph')
+    if (selection.focusNode === focusNode && selection.focusOffset === focusOffset) break
+    const landed = selection.focusNode && tableCell(selection.focusNode)
+    if (!landed) break
+    if (landed === cell || landed === next) return landed
+    if (!next || (landed.parentElement !== row && landed.parentElement !== next.parentElement))
+      break
+  }
+}
+
+// Remember the column only while the selection is still at this exact boundary.
+const verticalExits = new WeakMap<Range, Range>()
+
+export function navigateTable(
+  cell: HTMLTableCellElement | null,
   range: Range,
   event: KeyboardEvent,
   edit: (action: () => void) => void,
 ) {
   if (event.key.startsWith('Arrow')) {
     if (!range.collapsed || event.shiftKey || event.altKey) return
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-    const backwards = event.key === 'ArrowLeft'
-    if (!atTextEdge(range, cell, backwards)) return
+    const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown'
+    const backwards = event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+    if (!cell) {
+      if (!vertical) return
+      const boundary = blockBoundary(range)
+      const table = backwards ? boundary?.left : boundary?.right
+      if (!(table instanceof window.HTMLTableElement)) return
+      event.preventDefault()
+      const selection = window.getSelection()!
+      const previous = selection.rangeCount && verticalExits.get(selection.getRangeAt(0))
+      if (previous && table.contains(previous.startContainer)) setRange(previous)
+      else enterTable(table, backwards)
+      return
+    }
+    if (!vertical && !atTextEdge(range, cell, backwards)) return
     event.preventDefault()
-    const target = adjacentCell(cell, backwards, false)
+    const next = adjacentCell(cell, backwards, vertical)
+    const landed = vertical && moveByLine(cell, next, backwards)
+    const target = landed || next
     if (target) {
-      setRange(textEdge(target, backwards))
+      if (!landed) setRange(textEdge(target, backwards))
       target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     } else {
       const edge = blockEdge(cell.closest('table')!, backwards ? 'before' : 'after')
+      if (vertical) verticalExits.set(edge, range)
       setRange(edge)
     }
     return
   }
-  if (!['Tab', 'Enter', 'Escape'].includes(event.key)) return
+  if (!cell || !['Tab', 'Enter', 'Escape'].includes(event.key)) return
   const table = cell.closest('table')!
   event.preventDefault()
   if (event.key === 'Escape' || (event.key === 'Enter' && event.altKey)) {

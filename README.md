@@ -141,6 +141,7 @@ In Markdown, indent continuation lines to align with the first character after t
 Type `\table` and press Enter to insert three columns with a header and two body rows. You can also paste a GitHub Flavored Markdown table. Cells support inline formatting, links and inline math. Set column alignment in the Markdown separator row with `:---`, `:---:` or `---:`.
 
 - Left and Right move through text, then cross into the previous or next cell in reading order.
+- Up and Down follow wrapped lines, then move to the same column in the row above or below. At the top or bottom, they move outside the table. Reverse direction to return to the same cell.
 - Tab and Shift+Tab move between cells. Enter moves down and Shift+Enter moves up. Only Tab from the last cell or Enter from the last row adds a row during navigation.
 - Escape or Alt+Enter places the caret after the table from any cell.
 - Type `\` in a cell to see table actions first, or choose `\table` to show only those actions. Use the arrow keys and Enter to choose a command.

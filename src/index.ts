@@ -1011,7 +1011,7 @@ export class MarkdownEditor {
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) this.menu.close()
     const range = this.range()
     const cell = tableCell(range.startContainer)
-    if (cell && !this.math) {
+    if (!this.math && (cell || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       navigateTable(cell, range, e, (action) => this.edit(action))
       if (e.defaultPrevented) return
     }
