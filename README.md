@@ -1,10 +1,14 @@
 # Folio Editor
 
-Folio Editor is a browser-based WYSIWYG Markdown editor with a TypeScript API. It uses [Forma](https://github.com/ideless/forma-input) for structural math editing and MathML display.
+Folio Editor is a browser-based WYSIWYG Markdown editor with a TypeScript API. It shamelessly combines the editing experience of [mathcha.io](https://www.mathcha.io/) with the styling of [Wikipedia](https://en.wikipedia.org/).
+
+Folio’s formula input is published as a separate library, [Forma](https://github.com/ideless/forma-input). It supports structural math editing and MathML display.
 
 ## Try the demo
 
-Open [demo-dist/index.html](demo-dist/index.html) in Chrome after building. It includes the scripts, fonts, styles and sample illustration in one HTML file. Click a numerator or denominator to edit it in place. To create a fraction while writing, press `$` to enter inline math, then type `\frac` and press Enter. Type `a`, Tab, `b`, then use Right Arrow to move out of the fraction and back into prose.
+Open the [live demo](https://ideless.github.io/folio-editor/) in Chrome. Click a numerator or denominator to edit it in place. To create a fraction while writing, press `$` to enter inline math, then type `\frac` and press Enter. Type `a`, Tab, `b`, then use Right Arrow to move out of the fraction and back into prose.
+
+To use the demo offline, run `npm run demo:build` after installing dependencies and open `demo-dist/index.html`. It includes the scripts, fonts, styles and sample illustration in one HTML file.
 
 The demo builds a table of contents from the document headings. Use Search to step through matches in the current view. Appearance controls the text size, page width and color scheme. On small screens, the menu button opens Contents and the type button opens Appearance.
 
