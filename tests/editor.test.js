@@ -806,6 +806,17 @@ test('toggling a middle item preserves the surrounding numbered lists', () => {
   assert.equal(editor.value, '3. first\n\nmiddle\n\n5. last')
 })
 
+test('link popup shows the stored URL even when the link is inert', () => {
+  mount('[Call](tel:123)')
+  assert.equal($('a').hasAttribute('href'), false)
+  $('a').click()
+  const url = $('[aria-label=URL]')
+  assert.equal(url.value, 'tel:123')
+  press(url, 'Enter')
+  assert.ok($('.fo-error').textContent)
+  assert.equal($('a').hasAttribute('href'), false)
+})
+
 test('link popup validates, cancels, edits and removes links', () => {
   mount('[Read](/more)')
   $('a').click()

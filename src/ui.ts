@@ -22,7 +22,7 @@ import {
   SquareCode,
   Undo2,
   Redo2,
-  X,
+  Type,
   Table,
   Trash2,
   Unlink,
@@ -333,16 +333,17 @@ export class LinkPopup {
       this.close()
       restore()
     }
-    const input = (name: string, value: string) => {
+    const field = (name: string, shape: IconNode, value: string, placeholder: string) => {
+      const wrapper = element('div', 'fo-link-field')
       const el = element('input')
       el.setAttribute('aria-label', name)
       el.value = value
-      el.placeholder = name
-      return el
+      el.placeholder = placeholder
+      wrapper.append(icon(shape), el)
+      return { wrapper, input: el }
     }
-    const text = input('Text', label)
-    const href = input('URL', url ?? '')
-    href.placeholder = 'https://'
+    const { wrapper: textField, input: text } = field('Text', Type, label, 'Link text')
+    const { wrapper: urlField, input: href } = field('URL', Link, url ?? '', 'https://')
     href.inputMode = 'url'
     href.spellcheck = false
     const save = () => {
@@ -356,24 +357,25 @@ export class LinkPopup {
       cancel()
       apply(text.value || value, value)
     }
-    const row = element('div', 'fo-link-row')
-    const submit = button('Apply', save, Check)
+    const row = element('div', 'fo-link-actions')
+    const submit = button('Apply', save, Check, 'Apply')
     submit.classList.add('fo-action')
-    row.append(href, submit)
-    if (url !== undefined)
-      row.append(
-        button(
-          'Remove link',
-          () => {
-            cancel()
-            apply(text.value, '')
-          },
-          Unlink,
-        ),
+    if (url !== undefined) {
+      const remove = button(
+        'Remove link',
+        () => {
+          cancel()
+          apply(text.value, '')
+        },
+        Unlink,
+        'Remove link',
       )
-    row.append(button('Close', cancel, X))
+      remove.classList.add('fo-link-remove')
+      row.append(remove)
+    }
+    row.append(button('Cancel', cancel, undefined, 'Cancel'), submit)
     popup.setAttribute('aria-label', url === undefined ? 'Insert link' : 'Edit link')
-    popup.replaceChildren(text, row, error)
+    popup.replaceChildren(textField, urlField, error, row)
     popup.onkeydown = (e) => {
       if (e.defaultPrevented || e.isComposing) return
       if (e.key === 'Escape') cancel()

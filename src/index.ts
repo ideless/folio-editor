@@ -70,10 +70,20 @@ const selectors = {
   orderedList: 'ol',
   quote: 'blockquote',
   code: 'code',
-  link: 'a',
   codeBlock: 'pre',
 }
 const blockSelector = 'p,div,h1,h2,h3,h4,h5,h6,pre,li,blockquote'
+
+function linkAt(range: Range) {
+  const { startContainer, startOffset, endContainer, endOffset, collapsed } = range
+  const link = closest(startContainer, 'a')
+  if (link) return link
+  // Selecting the entire link or leaving the caret after Apply puts the range on its parent.
+  if (startContainer !== endContainer || (!collapsed && endOffset !== startOffset + 1)) return
+  const node = startContainer.childNodes[collapsed ? startOffset - 1 : startOffset]
+  if (node instanceof HTMLElement && node.matches('a')) return node
+}
+
 function blockTag(key: DocumentCommand) {
   if (key === 'paragraph') return 'p'
   if (headings.includes(key)) return key
@@ -261,8 +271,9 @@ export class MarkdownEditor {
     this.sourceButton.setAttribute('aria-pressed', String(this.mode === 'markdown'))
     if (this.math) return
     const active = this.content.contains(window.getSelection()?.anchorNode ?? null)
-    const node = active ? this.range().startContainer : this.content
-    if (active) this.saved = this.range()
+    const range = active ? this.range() : undefined
+    if (range) this.saved = range
+    const node = range?.startContainer ?? this.content
     const heading = closest(node, 'h1,h2,h3,h4,h5,h6')
     const cell = this.mode === 'write' ? tableCell(node) : null
     if (this.styleLabel.parentElement) this.styleLabel.parentElement.hidden = !!cell
@@ -272,6 +283,7 @@ export class MarkdownEditor {
       if (blockTag(key) || key === 'divider') b.hidden = !!cell
       if (key === 'undo') b.disabled = !this.history.canUndo
       else if (key === 'redo') b.disabled = !this.history.canRedo
+      else if (key === 'link') b.setAttribute('aria-pressed', String(!!range && !!linkAt(range)))
       else if (key in selectors) {
         const pressed =
           active &&
@@ -509,11 +521,11 @@ export class MarkdownEditor {
   }
   private openLink() {
     const r = this.range()
-    const link = closest(r.startContainer, 'a')
+    const link = linkAt(r)
     this.linkPopup.open(
       r,
       link?.textContent ?? r.toString(),
-      link ? (link.getAttribute('href') ?? '') : undefined,
+      link ? (link.dataset.url ?? link.getAttribute('href') ?? '') : undefined,
       () => {
         this.content.focus({ preventScroll: true })
         setRange(r)

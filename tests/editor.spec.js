@@ -289,11 +289,17 @@ test('link popup anchors to text and dismisses without blocking the editor', asy
   const anchor = await text.boundingBox()
   const box = await popup.boundingBox()
   expect(Math.abs(box.y - anchor.y - anchor.height)).toBeLessThan(20)
+  const urlWidth = (await input.boundingBox()).width
+  expect(urlWidth).toBeGreaterThan(300)
   await input.fill('/details')
   await input.press('Enter')
   await expect(text.locator('a')).toHaveAttribute('href', '/details')
+  await page.locator('[data-command=link]').click()
+  await expect(input).toHaveValue('/details')
+  await input.press('Escape')
   await text.locator('a').click()
   await expect(input).toHaveValue('/details')
+  expect((await input.boundingBox()).width).toBe(urlWidth)
   await input.fill('/ignored')
   await content.locator('p').last().click()
   await expect(popup).toBeHidden()
@@ -301,6 +307,40 @@ test('link popup anchors to text and dismisses without blocking the editor', asy
   await page.keyboard.type('!')
   await expect(content.locator('p').last()).toHaveText('After!')
   await expect(text.locator('a')).toHaveAttribute('href', '/details')
+})
+
+test('the link command edits a whole selected anchor without replacing adjacent text', async ({
+  page,
+}) => {
+  const content = await writeDocument(page, 'See [details](/old) here')
+  await content.locator('a').evaluate((link) => {
+    const range = document.createRange()
+    range.selectNode(link)
+    getSelection().removeAllRanges()
+    getSelection().addRange(range)
+  })
+  await page.keyboard.press('Control+k')
+  const input = page.locator('.fo-link-popup [aria-label=URL]')
+  await expect(input).toHaveValue('/old')
+  await input.fill('/new')
+  await input.press('Enter')
+  await expect(content.locator('a')).toHaveAttribute('href', '/new')
+  await expect(content.locator('p')).toHaveText('See details here')
+})
+
+test('link popup gives a long URL the full field width on desktop', async ({ page }) => {
+  const url = 'https://example.org/articles/normal-distribution/standardization'
+  const content = await writeDocument(page, `[Read more](${url})`)
+  await content.locator('a').click()
+  const popup = page.getByRole('group', { name: 'Edit link' })
+  const input = popup.getByRole('textbox', { name: 'URL' })
+  await expect(input).toHaveValue(url)
+  const text = popup.getByRole('textbox', { name: 'Text' })
+  const width = (await input.boundingBox()).width
+  expect(width).toBeGreaterThan(400)
+  expect(width).toBe((await text.boundingBox()).width)
+  await popup.getByRole('button', { name: 'Cancel' }).click()
+  await expect(popup).toBeHidden()
 })
 
 test('create, edit and resize a table with keyboard commands', async ({ page }) => {
