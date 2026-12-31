@@ -17,7 +17,7 @@
   "scripts": {
     "build": "tsc",
     "prepack": "npm run build",
-    "dev": "vite --host 127.0.0.1",
+    "dev": "vite",
     "demo:build": "npm run build && tsc --ignoreConfig --target es2022 --module NodeNext --strict --skipLibCheck --noEmit --types vite/client demo/*.ts && vite build",
     "test": "npm run build && node --test tests/*.test.js",
     "test:browser": "npm run demo:build && npm run check:build && playwright test tests/editor.spec.js",
