@@ -28,7 +28,6 @@ import {
   Unlink,
   Check,
 } from 'lucide'
-import { allowedUrl } from './markdown.js'
 
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, name = '', text = '') {
   const e = document.createElement(tag)
@@ -348,8 +347,8 @@ export class LinkPopup {
     href.spellcheck = false
     const save = () => {
       const value = href.value.trim()
-      if (!value || !allowedUrl(value)) {
-        error.textContent = 'Enter an HTTP, HTTPS, mailto or relative URL.'
+      if (!value) {
+        error.textContent = 'Enter a URL.'
         href.focus()
         this.position()
         return

@@ -640,6 +640,8 @@ export class MarkdownEditor {
     }
     content.onclick = (e) => {
       if (closest(e.target as Node, '[data-fo-block]')) return
+      const link = closest(e.target as Node, 'a')
+      if (link) e.preventDefault()
       if (e.detail && !e.shiftKey && blockAtEdge(content, e)) return
       const math = closest(e.target as Node, '.fo-math')
       if (math) {
@@ -647,9 +649,7 @@ export class MarkdownEditor {
         this.openFormula(math.matches('div'), math)
         return
       }
-      const link = closest(e.target as Node, 'a')
       if (link) {
-        e.preventDefault()
         select(link)
         this.openLink()
       }
@@ -761,7 +761,7 @@ export class MarkdownEditor {
     }
     content.oncopy = copy
     content.oncut = copy
-    // Keep pasted markup on the same safe parsing path as loaded documents.
+    // Parse pasted Markdown the same way as loaded documents.
     content.ondrop = (e) => e.preventDefault()
     content.onpaste = (e) => {
       if (closest(e.target as Node, '[data-fo-block]')) return

@@ -339,9 +339,9 @@ test('the link command edits a whole selected anchor without replacing adjacent 
   await page.keyboard.press('Control+k')
   const input = page.locator('.fo-link-popup [aria-label=URL]')
   await expect(input).toHaveValue('/old')
-  await input.fill('/new')
+  await input.fill('notes://open/42')
   await input.press('Enter')
-  await expect(content.locator('a')).toHaveAttribute('href', '/new')
+  await expect(content.locator('a')).toHaveAttribute('href', 'notes://open/42')
   await expect(content.locator('p')).toHaveText('See details here')
 })
 

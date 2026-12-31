@@ -73,6 +73,8 @@ editor.insertFormula('\\frac{a}{b}', true)
 
 Constructor options also include `toolbar: false`, `label`, `placeholder`, and `resolveImage(url)` for mapping stored image URLs to display URLs. The wrapper emits a bubbling `markdown-change` event with `detail.value`. The default theme uses sans-serif body text and ruled serif headings. Override `--fo-text`, `--fo-size`, `--fo-heading` and `--fo-ui` on `.fo-editor` to customize the typography. The main color variables are `--fo-ink`, `--fo-paper`, `--fo-accent`, `--fo-line` and `--fo-rule`.
 
+Links and images accept any URL scheme. Folio sets `href` and `src` without filtering, including for pasted Markdown. Clicking a link in Write mode opens the link editor. If your application accepts untrusted Markdown, validate URLs before rendering it. A URL returned by `resolveImage` affects only the displayed image. The original URL stays in the Markdown.
+
 ## Custom atomic blocks
 
 Register a `BlockExtension` for each kind of standalone marker. For example, this editor displays two field labels with an editable paragraph between them and another after the last label.

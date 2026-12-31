@@ -14,19 +14,6 @@ import {
 } from 'mdast-util-gfm-strikethrough'
 import { renderLatex } from 'forma-input'
 
-export function allowedUrl(url: string, image = false) {
-  try {
-    const protocol = new URL(url, 'https://example.org').protocol
-    return (
-      ['https:', 'http:'].includes(protocol) ||
-      (!image && protocol === 'mailto:') ||
-      (image && /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/i.test(url))
-    )
-  } catch {
-    return false
-  }
-}
-
 export interface MarkdownOptions {
   resolveImage?: ImageResolver
   blocks?: readonly BlockExtension[]
@@ -308,7 +295,7 @@ export function parse(
         if (target?.title) el.title = target.title
         el.dataset.url = url
         const resolved = isImage && resolveImage ? resolveImage(url) : url
-        if (allowedUrl(resolved, isImage)) el.setAttribute(isImage ? 'src' : 'href', resolved)
+        el.setAttribute(isImage ? 'src' : 'href', resolved)
         return el
       }
       case 'definition':

@@ -78,10 +78,24 @@ test('round trips formatted text, lists, code, links, images, quotes, and both f
   assert.equal(serialize(dom), value)
   assert.equal(serialize(parse('$$a+b$$')), '$$\na+b\n$$')
 })
-test('literal HTML and dangerous protocols stay inert', () => {
-  const dom = parse('<script>bad()</script>\n\n[x](javascript:alert) ![y](data:text/html,boo)')
-  assert.equal(dom.querySelector('script,[href],[src]'), null)
+test('literal HTML stays inert', () => {
+  const dom = parse('<script>bad()</script>')
+  assert.equal(dom.querySelector('script'), null)
   assert.match(dom.textContent, /script/)
+})
+
+test('links and images preserve arbitrary URL schemes', () => {
+  const source = '[Note](notes://open/42) ![Photo](file:///tmp/photo.jpg)'
+  const dom = parse(source)
+  assert.equal(dom.querySelector('a').getAttribute('href'), 'notes://open/42')
+  assert.equal(dom.querySelector('img').getAttribute('src'), 'file:///tmp/photo.jpg')
+  assert.equal(serialize(dom), source)
+})
+
+test('resolved image URLs only affect display', () => {
+  const dom = parse('![Photo][id]\n\n[id]: asset:42', { resolveImage: (url) => 'blob:' + url })
+  assert.equal(dom.querySelector('img').getAttribute('src'), 'blob:asset:42')
+  assert.equal(serialize(dom), '![Photo](asset:42)')
 })
 
 test('list continuation lines render display math between paragraphs and nested blocks', () => {
@@ -979,15 +993,16 @@ test('toggling a middle item preserves the surrounding numbered lists', () => {
   assert.equal(editor.value, '3. first\n\nmiddle\n\n5. last')
 })
 
-test('link popup shows the stored URL even when the link is inert', () => {
+test('link popup accepts arbitrary URL schemes', () => {
   mount('[Call](tel:123)')
-  assert.equal($('a').hasAttribute('href'), false)
+  assert.equal($('a').getAttribute('href'), 'tel:123')
   $('a').click()
   const url = $('[aria-label=URL]')
   assert.equal(url.value, 'tel:123')
+  url.value = 'sms:456'
   press(url, 'Enter')
-  assert.ok($('.fo-error').textContent)
-  assert.equal($('a').hasAttribute('href'), false)
+  assert.equal($('a').getAttribute('href'), 'sms:456')
+  assert.equal(editor.value, '[Call](sms:456)')
 })
 
 test('link popup validates, cancels, edits and removes links', () => {
@@ -995,7 +1010,7 @@ test('link popup validates, cancels, edits and removes links', () => {
   $('a').click()
   const url = $('[aria-label=URL]')
   assert.equal(document.activeElement, url)
-  url.value = 'javascript:alert(1)'
+  url.value = '   '
   press(url, 'Enter')
   assert.ok($('.fo-error').textContent)
   press(url, 'Escape')
