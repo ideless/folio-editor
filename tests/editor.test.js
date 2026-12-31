@@ -760,28 +760,83 @@ test('remove formula and undo', async () => {
   editor.execute('undo')
   assert.equal(editor.value, 'a$x$b')
 })
-test('clipboard carries LaTeX instead of flattened math glyphs', () => {
-  const content = mount('Example $a^2$')
-  select($('p'))
-  let text
-  const copy = new window.Event('copy', { cancelable: true })
-  copy.clipboardData = {
-    setData: (type, value) => {
-      if (type === 'text/plain') text = value
+function clipboard(type, text) {
+  const event = new window.Event(type, { cancelable: true })
+  event.clipboardData = {
+    setData(format, data) {
+      if (format === 'text/plain') text = data
     },
+    getData: (format) => (format === 'text/plain' ? text : ''),
   }
-  content.dispatchEvent(copy)
-  assert.equal(text, 'Example $a^2$')
+  editor.content.dispatchEvent(event)
+  assert.ok(event.defaultPrevented, type)
+  return text
+}
+test('copy and paste preserve mixed inline styles without a formula in the selection', () => {
+  const source = '**bold** *italic* ~~gone~~ `x` [here](/a)'
+  const content = mount(source + '\n\nTarget')
+  select(content.firstChild)
+  const text = clipboard('copy')
+  assert.equal(text, source)
+  select(content.lastChild)
+  clipboard('paste', text)
+  assert.equal(editor.value, source + '\n\n' + source)
+  editor.execute('undo')
+  assert.equal(editor.value, source + '\n\nTarget')
+})
+test('copying part of a word keeps every enclosing inline style and the link', () => {
+  const content = mount('See [**_partial_**](/abc) here.\n\nTarget')
+  const word = $('em').firstChild
+  window.getSelection().setBaseAndExtent(word, 1, word, 4)
+  const text = clipboard('copy')
+  assert.equal(text, '[**_art_**](/abc)')
+  select(content.lastChild)
+  clipboard('paste', text)
+  assert.equal(content.lastChild.querySelector('a[href="/abc"] strong em').textContent, 'art')
+})
+test('cutting through formatted text leaves no empty link or code markers and supports undo', () => {
+  const source = 'Before [link](/url) and `code` after'
+  mount(source)
+  window.getSelection().setBaseAndExtent($('a').firstChild, 0, $('code').firstChild, 4)
+  assert.equal(clipboard('cut'), '[link](/url) and `code`')
+  assert.equal(editor.value, 'Before  after')
+  editor.execute('undo')
+  assert.equal(editor.value, source)
+})
+test('whole text blocks keep their heading, quote or list marker', () => {
+  mount('## Heading\n\n> Quote\n\n3. first\n4. second\n5. third')
+  for (const [selector, expected] of [
+    ['h2', '## Heading'],
+    ['blockquote p', '> Quote'],
+    ['li:nth-child(2)', '4. second'],
+  ]) {
+    select($(selector).firstChild)
+    assert.equal(clipboard('copy'), expected)
+  }
+  window.getSelection().setBaseAndExtent($('ol'), 1, $('ol'), 3)
+  assert.equal(clipboard('copy'), '4. second\n5. third')
+})
+test('copy preserves styles in a cell and keeps cells separate across a row', () => {
+  const source = '| A | B |\n| - | - |\n| **one** | *two* |'
+  mount(source)
+  select($('td'))
+  assert.equal(clipboard('copy'), '**one**')
+  window.getSelection().setBaseAndExtent($('strong').firstChild, 0, $('em').firstChild, 3)
+  const row = parse(clipboard('cut'))
+  assert.equal(row.querySelector('th strong').textContent, 'one')
+  assert.equal(row.querySelector('th + th em').textContent, 'two')
+  assert.equal(editor.value, source)
+})
+test('clipboard carries LaTeX instead of flattened math glyphs', () => {
+  mount('Example $a^2$')
+  select($('p'))
+  assert.equal(clipboard('copy'), 'Example $a^2$')
 })
 test('copying numbered items retains the display math and its indentation', () => {
   const source = '9. second\n   $$\n   x\n   $$\n   after\n10. last'
-  const content = mount('8. first\n' + source)
+  mount('8. first\n' + source)
   window.getSelection().setBaseAndExtent($('ol'), 1, $('ol'), 3)
-  let text
-  const copy = new window.Event('copy', { cancelable: true })
-  copy.clipboardData = { setData: (_, value) => (text = value) }
-  content.dispatchEvent(copy)
-  assert.equal(text, source)
+  assert.equal(clipboard('copy'), source)
 })
 test('leaving an empty display keeps the block and moves to the following paragraph', async () => {
   const content = mount('ab')

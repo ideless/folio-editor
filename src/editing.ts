@@ -142,11 +142,58 @@ export function blockAtEdge(root: HTMLElement, event: MouseEvent) {
 }
 
 export function atTextEdge(range: Range, block: HTMLElement, left: boolean) {
-  if (!range.collapsed) return false
+  return range.collapsed && selectionAtEdge(range, block, left)
+}
+
+function selectionAtEdge(range: Range, block: HTMLElement, left: boolean) {
   const rest = range.cloneRange()
+  rest.collapse(left)
   if (left) rest.setStart(block, 0)
   else rest.setEnd(block, block.childNodes.length)
   return !hasContent(rest.cloneContents())
+}
+
+const inlineStyles = 'a,b,strong,i,em,s,strike,del,code'
+
+// Work on the editor's cloned range so copying never changes the selection.
+export function clipboardFragment(root: HTMLElement, range: Range) {
+  const start = closest(range.startContainer, '[data-fo-block],.fo-math')
+  const end = closest(range.endContainer, '[data-fo-block],.fo-math')
+  if (start) range.setStartBefore(start)
+  if (end) range.setEndAfter(end)
+
+  // Include fully selected wrappers in the deletion too. Otherwise cutting
+  // the label of a link, for example, would leave an empty link behind.
+  for (const left of [true, false]) {
+    const node = left ? range.startContainer : range.endContainer
+    let el = closest(node, inlineStyles)
+    while (el && root.contains(el) && selectionAtEdge(range, el, left)) {
+      if (left) range.setStartBefore(el)
+      else range.setEndAfter(el)
+      el = el.parentElement?.closest<HTMLElement>(inlineStyles) ?? null
+    }
+  }
+
+  const fragment = range.cloneContents()
+  // cloneContents omits the common ancestor and everything above it.
+  // Keep inline styles even for a substring, but only carry a block's
+  // marker when the selection covers its contents.
+  const common = range.commonAncestorContainer
+  let parent = common instanceof HTMLElement ? common : common.parentElement
+  for (; parent && parent !== root; parent = parent.parentElement) {
+    if (parent.matches('p,div')) continue
+    if (parent.matches('li,blockquote,pre,h1,h2,h3,h4,h5,h6')) {
+      if (!selectionAtEdge(range, parent, true) || !selectionAtEdge(range, parent, false)) break
+    } else if (!parent.matches(inlineStyles + ',span,ul,ol,tr,thead,tbody,table')) break
+    const wrapper = parent.cloneNode(false) as HTMLElement
+    if (parent.matches('ol')) {
+      const index = Array.from(parent.children).findIndex((li) => range.intersectsNode(li))
+      wrapper.setAttribute('start', String(Number(parent.getAttribute('start') ?? 1) + index))
+    }
+    wrapper.append(fragment)
+    fragment.append(wrapper)
+  }
+  return fragment
 }
 
 export function textEdge(target: Element, end: boolean) {

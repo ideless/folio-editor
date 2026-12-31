@@ -23,6 +23,7 @@ import {
   after,
   insertInline,
   insertBlock,
+  clipboardFragment,
   besideBlock,
   caretBlocks,
   atTextEdge,
@@ -741,36 +742,22 @@ export class MarkdownEditor {
       if (closest(e.target as Node, '[data-fo-block]')) return
       const r = this.range()
       if (r.collapsed || !e.clipboardData) return
-      const start = closest(r.startContainer, '[data-fo-block]')
-      const end = closest(r.endContainer, '[data-fo-block]')
-      if (start) r.setStartBefore(start)
-      if (end) r.setEndAfter(end)
-      const fragment = r.cloneContents()
-      if (!fragment.querySelector('table,pre,.fo-math,[data-fo-block]')) return
+      const fragment = clipboardFragment(content, r)
+      if (!fragment.firstElementChild) return
       e.preventDefault()
-      // A range spanning sibling items clones the li elements without their
-      // list. Keep the container so nested blocks retain their indentation.
-      const parent = r.commonAncestorContainer
-      if (parent instanceof HTMLElement && parent.matches('ul,ol')) {
-        const list = parent.cloneNode(false) as HTMLElement
-        if (parent.matches('ol')) {
-          const index = Array.from(parent.children).findIndex((li) => r.intersectsNode(li))
-          list.setAttribute('start', String(Number(parent.getAttribute('start') ?? 1) + index))
-        }
-        list.append(fragment)
-        fragment.append(list)
-      }
       e.clipboardData.setData('text/plain', serialize(fragment))
-      if (e.type === 'cut')
-        this.edit(() => {
-          if (selectedBlock(r)) {
-            insertBoundaryParagraph(r, false)
-            return
-          }
-          r.deleteContents()
-          if (!content.hasChildNodes()) content.append(emptyParagraph())
-          setRange(r)
-        })
+      if (e.type !== 'cut') return
+      // As on paste, don't delete a range that would split table cells.
+      if (crossesTable(r) && (tableCell(r.startContainer) || tableCell(r.endContainer))) return
+      this.edit(() => {
+        if (selectedBlock(r)) {
+          insertBoundaryParagraph(r, false)
+          return
+        }
+        r.deleteContents()
+        if (!content.hasChildNodes()) content.append(emptyParagraph())
+        setRange(r)
+      })
     }
     content.oncopy = copy
     content.oncut = copy

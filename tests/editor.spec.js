@@ -201,6 +201,23 @@ async function writeDocument(page, source) {
   return page.locator('.fo-content')
 }
 
+test('keyboard copy and paste preserve formatting inside a word', async ({ page }) => {
+  const content = await writeDocument(page, 'See [**partial**](/abc) here.\n\nTarget')
+  await content.focus()
+  await content.locator('strong').evaluate((strong) => {
+    getSelection().setBaseAndExtent(strong.firstChild, 1, strong.firstChild, 4)
+  })
+  await page.keyboard.press('ControlOrMeta+c')
+  await content
+    .locator('p')
+    .last()
+    .evaluate((p) => getSelection().selectAllChildren(p))
+  await page.keyboard.press('ControlOrMeta+v')
+  await expect(content.locator('p').last().locator('a[href="/abc"] strong')).toHaveText('art')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(content.locator('p').last()).toHaveText('Target')
+})
+
 for (const [name, trigger, selector] of [
   ['document', '\\', '.fo-popover'],
   ['formula', '$\\', '.fm-menu'],

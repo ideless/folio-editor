@@ -102,6 +102,8 @@ Serialization and copying use the original marker line, including spaces. Folio 
 
 ## Commands and input
 
+In Write mode, copying or cutting formatted text puts Markdown on the clipboard. Pasting it back into Folio restores inline styles and links, even when you copy part of a word. Select a whole heading, quote or list item to include its block formatting. Pasting into code inserts the clipboard text literally.
+
 Block buttons and backslash commands toggle the current line. With a selection, they format every line it touches. Apply the same style again to return to paragraphs. For example, type `\h2` in the middle of a paragraph to make it a heading without moving the caret. Inline styles like `\bold` apply to the selection or to what you type next.
 
 | Action | Command names | Keys or typing |
