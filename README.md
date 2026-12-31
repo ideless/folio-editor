@@ -12,7 +12,11 @@ To use the demo offline, run `npm run demo:build` after installing dependencies 
 
 The demo builds a table of contents from the document headings. Use Search to step through matches in the current view. Appearance controls the text size, page width and color scheme. On small screens, the menu button opens Contents and the type button opens Appearance.
 
-The demo saves a single document in browser local storage when available. Use the filename menu to open a Markdown file, start a document, rename it or restore the example. Export downloads a Markdown file. The sample graph uses the demo’s image resolver for `normal.svg`. Copy Markdown and Export embed the graph as a data URI in a reference definition. Some Markdown readers hide data images.
+The demo saves a single draft in browser local storage when available. Use the filename menu to import a copy of a Markdown file, start a document, rename it or restore the example. Export downloads a Markdown file. The sample graph uses the demo’s image resolver for `normal.svg`. Copy Markdown and Export embed the graph as a data URI in a reference definition. Some Markdown readers hide data images.
+
+In browsers with file system access, such as desktop Chrome, choose **Open and sync file…** from the filename menu to edit an existing file in place. Choose **Save and sync as…** to write the current draft to a file. Folio saves the Markdown after you pause typing and loads external changes while the draft is up to date. If both copies change, sync stops. Export your draft before reopening the file to keep both versions.
+
+**Stop syncing** leaves the draft in the editor. Switching documents or reloading the page also ends sync. Reopen the file to reconnect.
 
 ## Build locally
 

@@ -3,6 +3,7 @@ import '../src/style.css'
 import './style.css'
 import { setupArticle } from './article.js'
 import { curve } from './curve.js'
+import { canSync, pickFile, syncFile, type SyncStatus } from './file-sync.js'
 import {
   Check,
   ChevronDown,
@@ -10,7 +11,9 @@ import {
   Copy,
   Download,
   FilePlus2,
+  FileCheck,
   FolderOpen,
+  FolderSync,
   Keyboard,
   Menu,
   Search,
@@ -18,6 +21,10 @@ import {
   FileText,
   Pencil,
   RotateCcw,
+  RefreshCw,
+  Save,
+  TriangleAlert,
+  Unlink,
   X,
   createElement,
 } from 'lucide'
@@ -72,7 +79,6 @@ const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
 const icon = (shape: Parameters<typeof createElement>[0], size = 17) =>
   createElement(shape, { width: size, height: size, 'stroke-width': 1.85, 'aria-hidden': 'true' })
 for (const [selector, shape] of [
-  ['#saved', CloudCheck],
   ['#file', FileText],
   ['#show-appearance', Type],
   ['#shortcuts', Keyboard],
@@ -81,6 +87,9 @@ for (const [selector, shape] of [
   ['#rename', Pencil],
   ['#new', FilePlus2],
   ['#open', FolderOpen],
+  ['#sync-open', FolderSync],
+  ['#sync-save', Save],
+  ['#sync-stop', Unlink],
   ['#reset', RotateCcw],
   ['#help button', X],
 ] as const)
@@ -91,6 +100,9 @@ $('#file').append(icon(ChevronDown, 15))
 const key = 'folio.demo.v1'
 const original = { name: 'Normal distribution.md', value: sample }
 let note = original
+let sync: ReturnType<typeof syncFile> | undefined
+let syncStatus: SyncStatus | undefined
+let stored = false
 try {
   const data = JSON.parse(localStorage.getItem(key) ?? 'null')
   if (typeof data?.name === 'string' && typeof data?.value === 'string') note = data
@@ -98,18 +110,45 @@ try {
 const editor: MarkdownEditor = new MarkdownEditor($('#editor'), {
   value: note.value,
   resolveImage: (url) => (url === 'normal.svg' ? graph : url),
-  onChange: save,
+  onChange(value) {
+    save(value)
+    sync?.changed()
+  },
 })
 const refreshContents = setupArticle(editor, notice)
+const statusIcons = {
+  'Saved locally': CloudCheck,
+  'Session only': TriangleAlert,
+  'File conflict': TriangleAlert,
+  'Sync failed': TriangleAlert,
+  'Saving…': RefreshCw,
+  Synced: FileCheck,
+}
+function showStatus() {
+  const saved = $('#saved')
+  const text = syncStatus ?? (stored ? 'Saved locally' : 'Session only')
+  if (saved.title === text) return
+  const shape = statusIcons[text]
+  saved.classList.toggle('warning', shape === TriangleAlert)
+  saved.classList.toggle('syncing', !!syncStatus)
+  saved.title = text
+  saved.setAttribute('aria-label', text)
+  saved.replaceChildren(
+    icon(shape),
+    Object.assign(document.createElement('span'), { textContent: text }),
+  )
+}
 function save(value: string = editor.value) {
   note = { name: note.name, value }
   refreshContents()
   $('#name').textContent = note.name
   try {
     localStorage.setItem(key, JSON.stringify(note))
+    stored = true
   } catch {
-    $('#saved').textContent = 'Session only'
+    stored = false
   }
+  showStatus()
   const words =
     value
       .replace(/!\[.*?\]\(.*?\)|\$\$[\s\S]*?\$\$|\$[^$]+\$/g, ' ')
@@ -128,6 +167,9 @@ function notice(text: string) {
 }
 const menu = $('.file-list')
 function toggle(show: boolean) {
+  $('#rename').hidden = !!sync
+  $('#sync-open').hidden = $('#sync-save').hidden = !canSync || !!sync
+  $('#sync-stop').hidden = !sync
   menu.hidden = !show
   $('#file').setAttribute('aria-expanded', String(show))
 }
@@ -145,14 +187,23 @@ $('#rename').onclick = () => {
     save()
   }
 }
-function replace(next: typeof note) {
+async function disconnect() {
+  if (sync && !(await sync.disconnect())) return false
+  sync = undefined
+  syncStatus = undefined
+  showStatus()
+  return true
+}
+async function replace(next: typeof note) {
   if (editor.value && !confirm('Replace this document? Export it first to keep a copy.')) return
+  if (!(await disconnect())) return
   note = next
   editor.value = note.value
   editor.setMode('write')
   save(note.value)
   window.scrollTo(0, 0)
   if (!note.value) editor.focus()
+  return true
 }
 $('#new').onclick = () => replace({ name: 'Untitled.md', value: '' })
 $('#reset').onclick = () => replace(original)
@@ -163,6 +214,45 @@ upload.onchange = async () => {
   if (file) replace({ name: name(file.name), value: await file.text() })
   upload.value = ''
 }
+async function connect(saveAs: boolean) {
+  const previous = note
+  try {
+    const { handle, value } = await pickFile(saveAs ? note.name : undefined)
+    if (note !== previous || sync) return
+    if (saveAs) {
+      note = { name: handle.name, value: editor.value }
+      save()
+    } else if (!(await replace({ name: handle.name, value }))) return
+    sync = syncFile(
+      handle,
+      value,
+      () => editor.value,
+      (markdown) => {
+        editor.value = markdown
+        save(markdown)
+        notice('Updated from file')
+      },
+      (state) => {
+        syncStatus = state
+        if (state === 'File conflict' || state === 'Sync failed') {
+          sync = undefined
+          notice(
+            state === 'File conflict'
+              ? 'Both copies changed. Sync stopped. Export your edits to keep both.'
+              : 'Sync stopped. Check file access or export your edits.',
+          )
+        }
+        showStatus()
+      },
+    )
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'AbortError'))
+      notice('Could not sync. Check file permissions.')
+  }
+}
+$('#sync-open').onclick = () => connect(false)
+$('#sync-save').onclick = () => connect(true)
+$('#sync-stop').onclick = () => disconnect()
 // A reference keeps the image data out of the paragraph in exported Markdown.
 function portable() {
   const md = editor.value

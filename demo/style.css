@@ -310,6 +310,9 @@ main {
   font-size: 13px;
   white-space: nowrap;
 }
+#saved.warning {
+  color: light-dark(#a33100, #ffa887);
+}
 .document-bar .fo-switch {
   margin-left: auto;
   margin-bottom: -1px;
@@ -520,7 +523,7 @@ kbd {
     padding-inline: 9px;
   }
   #download span,
-  #saved,
+  #saved:not(.warning, .syncing),
   .fo-switch svg {
     display: none;
   }

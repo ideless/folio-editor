@@ -1006,3 +1006,108 @@ test('appearance persists and both panels can be reopened on phones', async ({ p
   await expect(page.locator('#contents')).toBeHidden()
   await expect(content.locator('h2').last()).toBeInViewport()
 })
+
+// Substitute only the native dialogs. Chromium supplies real file handles and streams.
+async function localFile(page, initial) {
+  // Chromium requires an origin for its private file system.
+  await page.route('https://folio.test/', (route) =>
+    route.fulfill({ path: 'demo-dist/index.html' }),
+  )
+  await page.goto('https://folio.test/')
+  await page.evaluate(async (text) => {
+    const root = await navigator.storage.getDirectory()
+    const handle = await root.getFileHandle('Notes.md', { create: true })
+    window.writeFile = async (value) => {
+      const stream = await handle.createWritable()
+      await stream.write(value)
+      await stream.close()
+    }
+    await window.writeFile(text)
+    window.showOpenFilePicker = async () => [handle]
+    window.showSaveFilePicker = async () => handle
+  }, initial)
+  page.on('dialog', (dialog) => dialog.accept())
+  return () =>
+    page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory()
+      const handle = await root.getFileHandle('Notes.md')
+      return (await handle.getFile()).text()
+    })
+}
+
+async function fileAction(page, name) {
+  await page.locator('#file').click()
+  await page.getByRole('menuitem', { name }).click()
+}
+
+test('sync opens a file, autosaves edits and picks up external changes', async ({ page }) => {
+  const read = await localFile(page, '# First\n')
+  await fileAction(page, 'Open and sync file')
+  await expect(page.locator('#name')).toHaveText('Notes.md')
+  await expect(page.locator('.fo-content h1')).toHaveText('First')
+  await expect(page.locator('#saved')).toHaveText('Synced')
+  await page.locator('.fo-content h1').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' draft')
+  await expect.poll(read).toMatch(/^# First draft\s*$/)
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  await page.evaluate(() => window.writeFile('# External\n\n## Section'))
+  await expect(page.locator('.fo-source')).toHaveValue('# External\n\n## Section')
+  await expect(page.locator('#sections')).toContainText('Section')
+  await page.locator('.fo-source').fill('Last edit')
+  await fileAction(page, 'Stop syncing')
+  await expect(page.locator('#saved')).toHaveText('Saved locally')
+  expect(await read()).toBe('Last edit')
+  await page.locator('.fo-source').fill('Only in browser')
+  await page.reload()
+  await expect(page.locator('.fo-content')).toHaveText('Only in browser')
+  expect(await read()).toBe('Last edit')
+})
+
+test('save and sync writes the draft and keeps both versions on conflict', async ({ page }) => {
+  const read = await localFile(page, '')
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  const source = page.locator('.fo-source')
+  await source.fill('Original')
+  await fileAction(page, 'Save and sync as')
+  await expect.poll(read).toBe('Original')
+  await source.fill('Browser edit')
+  await page.evaluate(() => window.writeFile('External edit'))
+  await expect(page.locator('#saved')).toHaveText('File conflict')
+  await expect(source).toHaveValue('Browser edit')
+  expect(await read()).toBe('External edit')
+})
+
+test('a failed write keeps the draft when switching documents', async ({ page }) => {
+  const read = await localFile(page, 'Original')
+  await fileAction(page, 'Open and sync file')
+  await expect(page.locator('#saved')).toHaveText('Synced')
+  await page.evaluate(async () => {
+    const [handle] = await window.showOpenFilePicker()
+    handle.createWritable = async () => {
+      throw new DOMException('Access revoked', 'NotAllowedError')
+    }
+  })
+  await page.getByRole('button', { name: 'Markdown', exact: true }).click()
+  await page.locator('.fo-source').fill('Unsaved')
+  await fileAction(page, 'New document')
+  await expect(page.locator('#saved')).toHaveText('Sync failed')
+  await expect(page.locator('.fo-source')).toHaveValue('Unsaved')
+  expect(await read()).toBe('Original')
+})
+
+test('without file pickers the demo can still import a copy', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.showOpenFilePicker = window.showSaveFilePicker = undefined
+  })
+  await page.goto(demo)
+  await page.locator('#file').click()
+  await expect(page.getByRole('menuitem', { name: /sync/i })).toHaveCount(0)
+  page.on('dialog', (dialog) => dialog.accept())
+  await page.locator('#upload').setInputFiles({
+    name: 'Import.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Imported'),
+  })
+  await expect(page.locator('.fo-content h1')).toHaveText('Imported')
+})

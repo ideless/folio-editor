@@ -55,6 +55,9 @@
               <button role="menuitem" id="rename">Rename</button>
               <button role="menuitem" id="new">New document</button>
               <button role="menuitem" id="open">Open Markdown file</button>
+              <button role="menuitem" id="sync-open" hidden>Open and sync file…</button>
+              <button role="menuitem" id="sync-save" hidden>Save and sync as…</button>
+              <button role="menuitem" id="sync-stop" hidden>Stop syncing</button>
               <button role="menuitem" id="reset">Restore example</button>
             </div>
             <input
@@ -64,7 +67,7 @@
               accept=".md,.markdown,.txt,text/markdown,text/plain"
             />
           </div>
-          <div id="saved"><span>Saved locally</span></div>
+          <div id="saved" role="status"><span>Saved locally</span></div>
           <button
             id="show-appearance"
             aria-label="Appearance"
